@@ -8,7 +8,8 @@ sound is generated procedurally from a seeded PRNG.
 | File | What it is |
 | --- | --- |
 | `index.html` | The finished, self-contained player. Open it in any modern browser. |
-| `pelican_bicycle_60fps.mp4` | Offline master render: 720 frames, 1920×1080, 60 fps, H.264 CRF 15, AAC soundscape, seamless 12 s loop. |
+| `pelican_bicycle_60fps_web.mp4` | The master render, re-encoded two-pass at 52 Mbit/s (78 MB) so it fits GitHub's 100 MB limit: 720 frames, 1920×1080, 60 fps, AAC soundscape, seamless 12 s loop. |
+| `pelican_bicycle_60fps.mp4` | The full master: libx264 `-preset slow -crf 15`, about 140 MB. It is not committed because it exceeds GitHub's file-size limit. Regenerate it with `node render_video.mjs`. |
 | `render_video.mjs` | Re-renders the master: headless Chromium → `window.renderAt(t)` → PNG frames → ffmpeg. Resumable. |
 | `verify.mjs` | Renders the visual-verification views (hero, lamppost pass, head/grip close-up, feet/pedals, wide DOF…). |
 | `build.mjs` | Bundles `src/` and Three.js into `index.html` (esbuild). |

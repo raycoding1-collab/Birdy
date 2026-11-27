@@ -3,3 +3,5 @@ node_modules/
 frames/
 .dbg/
 render.log
+# full CRF-15 master (140 MB) exceeds GitHub 100 MB limit; regenerate with render_video.mjs
+/pelican_bicycle_60fps.mp4
