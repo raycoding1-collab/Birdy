@@ -86,13 +86,26 @@ export function ivyLeafGeo() {
   return g;
 }
 
+// breeze: instanced leaves rock about their base, phase from the instance position; integer harmonics of the 12 s loop
+const windVS = (amp, flex) => `
+#ifdef USE_INSTANCING
+{ vec3 ip = instanceMatrix[3].xyz;
+  float ph = dot( ip, vec3( 1.7, 0.9, 2.3 ) ) * 3.1;
+  float w = 6.2831853 / 12.0;
+  float gust = 0.55 + 0.45 * sin( w * uTime + ip.x * 0.17 ) * sin( w * 2.0 * uTime + 1.3 );
+  float sw = sin( w * 9.0 * uTime + ph ) * 0.62 + sin( w * 14.0 * uTime + ph * 1.73 ) * 0.38;
+  float r = length( transformed.xy );
+  transformed.z += sw * gust * ${amp.toFixed(3)} * r;
+  transformed.x += sw * gust * ${(amp * flex).toFixed(3)} * r * r;
+}
+#endif`;
 export function foliageMaterials() {
   const leaf = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.55, metalness: 0, side: THREE.DoubleSide, envMapIntensity: 0.7 });
-  patch(leaf, { translucency: { color: new THREE.Color(0.55, 0.85, 0.25), amount: 0.55, wrap: 0.05 } });
+  patch(leaf, { translucency: { color: new THREE.Color(0.55, 0.85, 0.25), amount: 0.55, wrap: 0.05 }, vertHead: 'uniform float uTime;\n', vertPre: windVS(0.16, 0.4) });
   const flower = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6, metalness: 0, side: THREE.DoubleSide, envMapIntensity: 0.6 });
-  patch(flower, { translucency: { color: new THREE.Color(1.0, 0.35, 0.25), amount: 0.7, wrap: 0.1 } });
+  patch(flower, { translucency: { color: new THREE.Color(1.0, 0.35, 0.25), amount: 0.7, wrap: 0.1 }, vertHead: 'uniform float uTime;\n', vertPre: windVS(0.3, 0.5) });
   const ivy = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.38, metalness: 0, side: THREE.DoubleSide, envMapIntensity: 0.9 });
-  patch(ivy, { translucency: { color: new THREE.Color(0.45, 0.8, 0.2), amount: 0.45, wrap: 0.05 } });
+  patch(ivy, { translucency: { color: new THREE.Color(0.45, 0.8, 0.2), amount: 0.45, wrap: 0.05 }, vertHead: 'uniform float uTime;\n', vertPre: windVS(0.12, 0.3) });
   return { leaf, flower, ivy };
 }
 

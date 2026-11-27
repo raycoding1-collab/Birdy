@@ -8,7 +8,8 @@ import { makeAllTextures } from './textures.js';
 import { buildStreet } from './street.js';
 import { buildBicycle } from './bicycle.js';
 import { buildPelican } from './pelican.js';
-import { LOOP, TAU, mod, reseed, loopNoise } from './util.js';
+import { buildSwallows } from './birds.js';
+import { LOOP, TAU, mod, reseed, loopNoise, smoothstep, lerp } from './util.js';
 import { createUI } from './ui.js';
 import { Soundscape } from './audio.js';
 import { Recorder } from './recorder.js';
@@ -38,29 +39,35 @@ const post = new Post(renderer, { msaa: params.has('msaa') ? +params.get('msaa')
 const status = (msg) => { const el = document.getElementById('loading-msg'); if (el) el.textContent = msg; };
 
 let world = null;
+const loadTimes = {}; let _lt = performance.now();
+const mark = (k) => { const n = performance.now(); loadTimes[k] = Math.round(n - _lt); _lt = n; };
+window.__loadTimes = loadTimes;
 async function build() {
   status('Weaving procedural textures…');
   await new Promise((r) => setTimeout(r, 30));
-  const T = makeAllTextures();
+  mark('boot');
+  const T = await makeAllTextures((p) => status(`Weaving procedural textures… ${Math.round(p * 100)}%`));
+  mark(T.cached ? 'textures(cached)' : 'textures');
   status('Lighting the morning street…');
   await new Promise((r) => setTimeout(r, 10));
-  scene.environment = makeEnvironment(renderer);
+  scene.environment = makeEnvironment(renderer); mark('environment');
   scene.environmentIntensity = 0.42;
   scene.add(makeSky(false));
   const lights = makeLights(scene);
   status('Laying cobblestones & building storefronts…');
   await new Promise((r) => setTimeout(r, 10));
-  const street = buildStreet(T, scene);
+  const street = buildStreet(T, scene); mark('street');
   status('Polishing the cherry-red cruiser…');
   await new Promise((r) => setTimeout(r, 10));
-  const bike = buildBicycle(T);
+  const bike = buildBicycle(T); mark('bicycle');
   bike.root.rotation.y = Math.PI; // ride right -> left
   scene.add(bike.root);
   status('Preening the pelican…');
   await new Promise((r) => setTimeout(r, 10));
-  const pelican = buildPelican(T);
+  const pelican = buildPelican(T); mark('pelican');
   bike.lean.add(pelican.group);
-  world = { T, lights, street, bike, pelican };
+  const birds = buildSwallows(); scene.add(birds.group);
+  world = { T, lights, street, bike, pelican, birds };
   // compile everything up front
   scene.traverse((o) => { if (o.isMesh) o.updateMatrixWorld(); });
   return world;
@@ -79,6 +86,9 @@ const PRESETS = {
 const view = { preset: 'side', custom: null, focusPoint: W(0, 1.1, 0) };
 let controls = null;
 const breath = (t, s, a = 1) => loopNoise(t, s, 1, 3) * a;
+const REF_ASPECT = 16 / 9;
+const PORTRAIT = { side: { cover: 0.6, dy: 0.85, dx: 0.28 }, hero: { cover: 0.66, dy: 0.32, dx: 0.0 }, close: { cover: 0.72, dy: 0.06, dx: 0.0 } };
+const _dv = new THREE.Vector3();
 function applyCamera(t) {
   const p = view.custom || PRESETS[view.preset];
   let pos, tgt, focusP;
@@ -105,6 +115,19 @@ function applyCamera(t) {
     // orbit: controls own the camera
     pos = camera.position.clone(); tgt = controls ? controls.target.clone() : W(0, 1, 0); focusP = W(-0.05, 1.2, 0);
   }
+  if (!view.custom && view.preset !== 'orbit') {
+    // Aspect-aware framing (same lens, same look). The 36 mm gauge maps to the long side, so:
+    //  - landscape: horizontal coverage is constant; ultra-wide screens dolly out to keep the rider's height in frame
+    //  - portrait: horizontal coverage shrinks with the aspect; dolly out to a tighter target width (rider fills the
+    //    width) and aim higher so the extra height shows the storefronts above.
+    const a = camera.aspect, P = PORTRAIT[view.preset];
+    const pk = 1 - smoothstep(0.75, 1.2, a);                 // 0 landscape .. 1 portrait
+    const cover = lerp(1, P.cover, pk);                      // target horizontal coverage vs 16:9 framing
+    const F = a >= 1 ? Math.max(cover, a / REF_ASPECT) : cover / a;
+    const dir = _dv.subVectors(pos, tgt);
+    tgt.x = lerp(tgt.x, tgt.x + P.dx, pk); tgt.y += P.dy * pk;
+    pos = tgt.clone().addScaledVector(dir, F);
+  }
   if (view.preset !== 'orbit' || view.custom) {
     camera.position.copy(pos); camera.up.set(0, 1, 0); camera.lookAt(tgt);
     if (!view.custom && view.preset === 'side') camera.rotateZ(0.0015 * Math.sin(k * 2 * t + 0.7));
@@ -125,6 +148,7 @@ function updateWorld(t) {
   street.update(t);
   const bs = bike.update(t);
   pelican.update(t, bs);
+  world.birds.update(t);
   bike.root.updateMatrixWorld(true);
   _contact[0].set(-0.56, 0, 0).applyMatrix4(bike.root.matrixWorld);
   _contact[1].set(0.56, 0, 0).applyMatrix4(bike.root.matrixWorld);
@@ -278,9 +302,17 @@ window.renderAt = (t, opts = {}) => {
   if (opts.preset) { view.preset = opts.preset; view.custom = null; }
   if (opts.view) view.custom = opts.view;
   curTime = t;
+  const g0 = post.params.grain;
+  if (opts.grain === false) post.params.grain = 0;
   renderFrame(t, { subframes: opts.subframes || 1, shutter: opts.shutter ?? 0.5 });
+  post.params.grain = g0;
   renderer.getContext().finish();
   return Math.round(t * FPS);
+};
+// re-run only the final grade on the last accumulated frame (e.g. a grain-free copy for the cinema loops)
+window.regrade = ({ grain = true } = {}) => {
+  const g0 = post.params.grain; post.params.grain = grain ? g0 : 0; post.finish(null); post.params.grain = g0;
+  renderer.getContext().finish();
 };
 window.setView = (v) => { view.custom = v; };
 window.setPost = (o) => Object.assign(post.params, o);

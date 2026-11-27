@@ -6,6 +6,7 @@ import { patch, G } from './materials.js';
 import { buildBasket } from './basket.js';
 
 const V = (x, y, z = 0) => new THREE.Vector3(x, y, z);
+export const BELL_TIMES = [8.34, 8.56];
 export const BIKE = {
   R: WHEEL_R,
   rear: V(-0.56, WHEEL_R, 0), front: V(0.56, WHEEL_R, 0),
@@ -336,15 +337,20 @@ export function buildBicycle(T) {
     gg.translate(start.x - B.headBottom.x, start.y - B.headBottom.y, start.z);
     add(gg, M.grip, steer);
     const mid = start.clone().addScaledVector(dir, 0.065);
-    grips.push({ side: s, center: toS(mid), dir: dir.clone() });
+    const upv = V(0, 1, 0).sub(dir.clone().multiplyScalar(dir.y)).normalize();
+    const local = new THREE.Matrix4().makeBasis(dir, upv, new THREE.Vector3().crossVectors(dir, upv)).setPosition(toS(mid));
+    grips.push({ side: s, center: toS(mid), dir: dir.clone(), local });
   }
-  // brass bell on camera-side bar
+  // brass bell on camera-side bar (lever animated: two greeting "dings" while the pelican glances at the camera)
+  let bellLever = null;
   {
     const bp = barCurve.getPointAt(0.24);
     const bell = new THREE.Group(); bell.position.copy(toS(bp)).add(V(0, 0.026, 0)); steer.add(bell);
     add(lathe([[0.0, 0.0], [0.031, 0.0], [0.032, 0.004], [0.029, 0.014], [0.02, 0.024], [0.008, 0.029], [0.0, 0.03]], 32), M.brass, bell);
     add(new THREE.SphereGeometry(0.004, 8, 6).translate(0, 0.032, 0), M.brass, bell);
-    add(roundedBox(0.03, 0.004, 0.008, 0.0015).translate(0.022, 0.004, -0.012), M.chrome, bell);
+    bellLever = new THREE.Group(); bellLever.position.set(0.008, 0.004, -0.012); bell.add(bellLever);
+    const lv = add(roundedBox(0.03, 0.004, 0.008, 0.0015).translate(0.014, 0, 0), M.chrome, bellLever); lv.castShadow = true;
+    add(new THREE.SphereGeometry(0.0042, 10, 8).translate(0.029, 0.001, 0), M.chrome, bellLever);
     add(cylBetween(V(0, -0.026, 0), V(0, 0, 0), 0.004, 8), M.chrome, bell);
   }
   // basket mount + basket
@@ -410,14 +416,11 @@ export function buildBicycle(T) {
     }
     // grip frames (lean space)
     steer.updateMatrix();
-    for (let k = 0; k < 2; k++) {
-      const g = grips[k]; // k=0: -Z side
-      tmpM.makeBasis(g.dir, V(0, 1, 0).sub(g.dir.clone().multiplyScalar(g.dir.y)).normalize(), new THREE.Vector3().crossVectors(g.dir, V(0, 1, 0).sub(g.dir.clone().multiplyScalar(g.dir.y)).normalize()));
-      tmpM.setPosition(g.center);
-      state.gripFrames[k].multiplyMatrices(steer.matrix, tmpM);
-    }
+    for (let k = 0; k < 2; k++) state.gripFrames[k].multiplyMatrices(steer.matrix, grips[k].local); // k=0: -Z side
     state.crankAngle = ca; state.steer = steerA; state.lean = leanA; state.wheelAngle = wheelAngle;
     basket.update(t, cob, steerA);
+    // bell lever flicks (sound synced in audio.js at the same times)
+    { let f = 0; for (const tb of BELL_TIMES) { const d = t - tb; if (d > -0.04 && d < 0.18) f = Math.max(f, d < 0 ? 1 + d / 0.04 : Math.exp(-d * 22)); } bellLever.rotation.y = -0.7 * f; }
     return state;
   }
   return { root, lean, steer, update, state, materials: M, basket, grips, wheels: [rearW, frontW] };

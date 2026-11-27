@@ -2,6 +2,7 @@
 // cobblestone tyre rumble, freewheel ticks while coasting, morning birdsong, warm village breeze.
 // The same buffer feeds live playback (looping, synced to the animation clock) and the exported video.
 import { LOOP, SPEED, TRACK, WHEEL_R, mulberry32, coastAmount, TAU, mod } from './util.js';
+import { BELL_TIMES } from './bicycle.js';
 
 function synthLoop(sr) {
   const N = Math.round(LOOP * sr), N2 = N * 2;          // render two loops; keep the 2nd (reverb tails wrap)
@@ -101,6 +102,20 @@ function synthLoop(sr) {
       for (let k = 0; k < n; k++) tone(o + t0 + k * 0.048, 0.03, 4300 + br2() * 500, 5000 + br2() * 400, 0.012, -0.15, { harm: 0.1, attack: 0.003 });
     }
     void br;
+  }
+  // ---------- brass bicycle bell: two bright "dings" (inharmonic partials of a small bell) ----------
+  {
+    const partials = [[2160, 1.0, 3.2], [2160 * 2.32, 0.55, 5.0], [2160 * 3.15, 0.3, 7.5], [2160 * 4.4, 0.16, 11], [2160 * 0.5, 0.12, 2.5]];
+    for (let loop = 0; loop < 2; loop++) for (const [bi, tb] of BELL_TIMES.entries()) {
+      const s0 = Math.round((loop * LOOP + tb + 0.012) * sr), len = Math.round(1.6 * sr), amp = bi ? 0.11 : 0.13;
+      for (let k = 0; k < len; k++) {
+        const i = s0 + k; if (i >= N2) break;
+        const tt = k / sr; let v = 0;
+        for (const [f, a, dcy] of partials) v += Math.sin(TAU * f * tt + a) * a * Math.exp(-tt * dcy);
+        v *= amp * Math.min(1, k / (0.0015 * sr));
+        L[i] += v * 0.75; R[i] += v * 0.62; wetL[i] += v * 0.45; wetR[i] += v * 0.45;
+      }
+    }
   }
   // ---------- warm village breeze: band-limited pink-ish noise with slow periodic swells ----------
   {

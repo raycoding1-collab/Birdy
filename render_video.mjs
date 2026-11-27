@@ -20,7 +20,10 @@ const here = dirname(fileURLToPath(import.meta.url));
 const args = process.argv.slice(2);
 const has = (k) => args.includes('--' + k);
 const opt = (k, d) => { const i = args.indexOf('--' + k); return i >= 0 ? args[i + 1] : d; };
-const W = +opt('width', 1920), H = +opt('height', 1080);
+const ASPECT = opt('aspect', 'landscape');
+const W = +opt('width', ASPECT === 'portrait' ? 1080 : 1920), H = +opt('height', ASPECT === 'portrait' ? 1920 : 1080);
+const CLEAN = opt('clean-dir', null) ? resolve(dirname(fileURLToPath(import.meta.url)), opt('clean-dir')) : null; // also save grain-free frames
+const GRAIN = !has('no-grain');
 const FPS = 60, LOOP = 12;
 const TOTAL = +opt('frames', LOOP * FPS), START = +opt('start', 0);
 const SUB = +opt('subframes', 2), SHUTTER = +opt('shutter', 0.5);
@@ -40,6 +43,7 @@ async function loadPlaywright() {
 
 async function renderFrames() {
   mkdirSync(FRAMES, { recursive: true });
+  if (CLEAN) mkdirSync(CLEAN, { recursive: true });
   const { chromium } = await loadPlaywright();
   const html = readFileSync(resolve(here, 'index.html'));
   const server = createServer((req, res) => { res.writeHead(200, { 'content-type': 'text/html' }); res.end(html); }).listen(0);
@@ -58,10 +62,13 @@ async function renderFrames() {
   const t0 = Date.now(); let done = 0;
   for (let f = START; f < START + TOTAL; f++) {
     const file = resolve(FRAMES, `f_${pad(f)}.png`);
-    if (existsSync(file) && statSync(file).size > 1000) continue;
+    const cfile = CLEAN ? resolve(CLEAN, `f_${pad(f)}.png`) : null;
+    const ok = (p) => !p || (existsSync(p) && statSync(p).size > 1000);
+    if (ok(file) && ok(cfile)) continue;
     const t = f / FPS; // exact frame-locked time: frame f of 720 -> t in [0, 12)
-    await page.evaluate(({ t, s, sh }) => window.renderAt(t, { preset: 'side', subframes: s, shutter: sh }), { t, s: SUB, sh: SHUTTER });
+    await page.evaluate(({ t, s, sh, g }) => window.renderAt(t, { preset: 'side', subframes: s, shutter: sh, grain: g }), { t, s: SUB, sh: SHUTTER, g: GRAIN });
     await page.screenshot({ path: file, type: 'png' });
+    if (cfile) { await page.evaluate(() => window.regrade({ grain: false })); await page.screenshot({ path: cfile, type: 'png' }); }
     done++;
     const el = (Date.now() - t0) / 1000, per = el / done, left = (START + TOTAL - f - 1) * per;
     if (done % 5 === 0 || f === START + TOTAL - 1) console.log(`frame ${f + 1}/${START + TOTAL}  ${per.toFixed(2)} s/frame  ETA ${(left / 60).toFixed(1)} min`);

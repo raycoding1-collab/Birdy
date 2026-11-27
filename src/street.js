@@ -45,7 +45,14 @@ function streetMaterials(T) {
   M.awnRed = std({ map: awningTexture('#f1e8d6', '#b0342b'), roughness: 0.92, side: THREE.DoubleSide, vertexColors: true, envMapIntensity: 0.4 });
   M.awnGreen = std({ map: awningTexture('#ece6d0', '#4d7a3a', 8), roughness: 0.92, side: THREE.DoubleSide, vertexColors: true, envMapIntensity: 0.4 });
   M.awnOchre = std({ map: awningTexture('#f0e4c8', '#c4862a', 12), roughness: 0.92, side: THREE.DoubleSide, vertexColors: true, envMapIntensity: 0.4 });
-  for (const k of ['awnTeal', 'awnRed', 'awnGreen', 'awnOchre']) patch(M[k], { translucency: { color: new THREE.Color(1, 0.9, 0.75), amount: 0.55, wrap: 0.05 } });
+  // scalloped valances flutter in the breeze (only the hanging strip below the canopy edge moves)
+  const valanceVS = `{
+    float wv = smoothstep( 2.27, 1.98, ( modelMatrix * vec4( transformed, 1.0 ) ).y );
+    float w = 6.2831853 / 12.0;
+    float ph = transformed.x;
+    transformed.z += ( sin( w * 11.0 * uTime + ph * 2.1 ) * 0.6 + sin( w * 17.0 * uTime + ph * 3.7 ) * 0.4 ) * 0.016 * wv * ( 0.7 + 0.3 * sin( w * 2.0 * uTime + ph * 0.3 ) );
+  }`;
+  for (const k of ['awnTeal', 'awnRed', 'awnGreen', 'awnOchre']) patch(M[k], { translucency: { color: new THREE.Color(1, 0.9, 0.75), amount: 0.55, wrap: 0.05 }, vertHead: 'uniform float uTime;\n', vertPre: valanceVS });
   const sign = (key, txt, board, gold) => { const s = signTextures(txt, board, gold); M[key] = std({ map: s.map, roughnessMap: s.mr, metalnessMap: s.mr, roughness: 1, metalness: 1, vertexColors: true }); };
   sign('signBoul', 'BOULANGERIE', '#1f4a44', '#d8b15a');
   sign('signCafe', 'CAFÉ DU MATIN', '#5a1f1c', '#e0be6a');

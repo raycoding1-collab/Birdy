@@ -1,5 +1,7 @@
 // Shared math / procedural helpers. Everything is deterministic (seeded).
 import * as THREE from 'three';
+import { mulberry32, hash2, hash3, clamp, saturate, lerp, smoothstep, fract, mod, vnoise, fbm, heightToNormal } from './noise.js';
+export { mulberry32, hash2, hash3, clamp, saturate, lerp, smoothstep, fract, mod, vnoise, fbm, heightToNormal };
 
 export const LOOP = 12.0;            // seconds — the master loop
 export const SPEED = 3.0;            // m/s street travel
@@ -10,16 +12,6 @@ export const CRANK_REVS = 11;        // integer crank revolutions per loop (with
 export const LAMP_SPACING = 12;      // 3 lamp posts per loop
 export const TAU = Math.PI * 2;
 
-export function mulberry32(seed) {
-  let a = seed >>> 0;
-  return function () {
-    a |= 0; a = (a + 0x6D2B79F5) | 0;
-    let t = Math.imul(a ^ (a >>> 15), 1 | a);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
-
 // global seeded RNG (reset by reseed)
 let _rng = mulberry32(1234567);
 export function reseed(s) { _rng = mulberry32(s); }
@@ -27,66 +19,77 @@ export const rand = () => _rng();
 export const rrange = (a, b) => a + (b - a) * _rng();
 export const rpick = (arr) => arr[Math.floor(_rng() * arr.length) % arr.length];
 
-// integer hash -> [0,1)
-export function hash2(x, y, s = 0) {
-  let h = (x | 0) * 374761393 + (y | 0) * 668265263 + (s | 0) * 2147483647;
-  h = (h ^ (h >>> 13)) * 1274126177;
-  h = h ^ (h >>> 16);
-  return ((h >>> 0) % 1000003) / 1000003;
-}
-export function hash3(x, y, z, s = 0) { return hash2(x * 31 + z * 7919, y * 17 - z * 104729, s); }
-
-export const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
-export const saturate = (x) => clamp(x, 0, 1);
-export const lerp = (a, b, t) => a + (b - a) * t;
-export const smoothstep = (a, b, x) => { const t = saturate((x - a) / (b - a)); return t * t * (3 - 2 * t); };
-export const fract = (x) => x - Math.floor(x);
-export const mod = (x, m) => ((x % m) + m) % m;
-
-// periodic value noise (period px, py in lattice units)
-export function vnoise(x, y, px = 256, py = 256, s = 0) {
-  const xi = Math.floor(x), yi = Math.floor(y);
-  const xf = x - xi, yf = y - yi;
-  const u = xf * xf * (3 - 2 * xf), v = yf * yf * (3 - 2 * yf);
-  const x0 = mod(xi, px), x1 = mod(xi + 1, px), y0 = mod(yi, py), y1 = mod(yi + 1, py);
-  const a = hash2(x0, y0, s), b = hash2(x1, y0, s), c = hash2(x0, y1, s), d = hash2(x1, y1, s);
-  return lerp(lerp(a, b, u), lerp(c, d, u), v);
-}
-export function fbm(x, y, oct = 4, px = 256, py = 256, s = 0) {
-  let amp = 0.5, f = 1, sum = 0, norm = 0;
-  for (let i = 0; i < oct; i++) {
-    sum += amp * vnoise(x * f, y * f, px * f, py * f, s + i * 17);
-    norm += amp; amp *= 0.5; f *= 2;
-  }
-  return sum / norm;
-}
-
-// smooth periodic 1D noise in time: sum of integer harmonics of the loop (guaranteed loop-safe)
+// smooth periodic 1D noise in time: sum of integer harmonics of the loop (guaranteed loop-safe).
+// Phases are cached per (seed, band) so the per-frame cost is a few sin() calls and no allocation.
+const _lnCache = new Map();
 export function loopNoise(t, seed, hmin = 1, hmax = 6) {
-  const r = mulberry32(seed);
-  let s = 0, n = 0;
-  for (let h = hmin; h <= hmax; h++) {
-    const a = 1 / h, ph = r() * TAU;
-    s += a * Math.sin(TAU * h * t / LOOP + ph); n += a;
+  const key = (seed * 64 + hmin) * 64 + hmax;
+  let c = _lnCache.get(key);
+  if (!c) {
+    const r = mulberry32(seed); const ph = new Float64Array(hmax - hmin + 1), amp = new Float64Array(hmax - hmin + 1); let n = 0;
+    for (let h = hmin; h <= hmax; h++) { const a = 1 / h; ph[h - hmin] = r() * TAU; amp[h - hmin] = a; n += a; }
+    c = { ph, amp, inv: 1 / n }; _lnCache.set(key, c);
   }
-  return s / n;
+  const w = TAU * t / LOOP; let s = 0;
+  for (let i = 0; i < c.ph.length; i++) s += c.amp[i] * Math.sin(w * (hmin + i) + c.ph[i]);
+  return s * c.inv;
 }
 
-// Height field (Float32) -> normal map ImageData-compatible Uint8 RGBA, tileable
-export function heightToNormal(h, w, hgt, strength = 2.0) {
-  const out = new Uint8ClampedArray(w * hgt * 4);
-  for (let y = 0; y < hgt; y++) {
-    for (let x = 0; x < w; x++) {
-      const xl = (x - 1 + w) % w, xr = (x + 1) % w, yu = (y - 1 + hgt) % hgt, yd = (y + 1) % hgt;
-      const dx = (h[y * w + xr] - h[y * w + xl]) * strength;
-      const dy = (h[yd * w + x] - h[yu * w + x]) * strength;
-      let nx = -dx, ny = -dy, nz = 1;         // OpenGL convention; DataTexture row index == +v
-      const l = Math.hypot(nx, ny, nz); nx /= l; ny /= l; nz /= l;
-      const i = (y * w + x) * 4;
-      out[i] = (nx * 0.5 + 0.5) * 255; out[i + 1] = (ny * 0.5 + 0.5) * 255; out[i + 2] = (nz * 0.5 + 0.5) * 255; out[i + 3] = 255;
-    }
+// Allocation-free Catmull-Rom evaluation (matches THREE.CatmullRomCurve3 'catmullrom' and 'centripetal').
+// pts: array of Vector3 (reused). Writes position (and unnormalised tangent) into out vectors.
+const _e0 = new THREE.Vector3(), _e3 = new THREE.Vector3(), _seg = [null, null, null, null], XYZ = ['x', 'y', 'z'];
+function crSeg(pts, i) {
+  const l = pts.length;
+  _seg[1] = pts[i]; _seg[2] = pts[i + 1];
+  _seg[0] = i > 0 ? pts[i - 1] : _e0.subVectors(pts[0], pts[1]).add(pts[0]);
+  _seg[3] = i + 2 < l ? pts[i + 2] : _e3.subVectors(pts[l - 1], pts[l - 2]).add(pts[l - 1]);
+  return _seg;
+}
+function hermite(x1, x2, t1, t2, u, d) {
+  const c2 = -3 * x1 + 3 * x2 - 2 * t1 - t2, c3 = 2 * x1 - 2 * x2 + t1 + t2;
+  return d ? t1 + 2 * c2 * u + 3 * c3 * u * u : x1 + t1 * u + c2 * u * u + c3 * u * u * u;
+}
+// uniform (tension 0.5) — parameter t in [0,1] over the whole curve, like Curve.getPoint
+export function crUniform(pts, t, outP, outT = null) {
+  const l = pts.length; let p = (l - 1) * t; let i = Math.floor(p); let u = p - i;
+  if (i >= l - 1) { i = l - 2; u = 1; }
+  if (i < 0) { i = 0; u = 0; }
+  const sg = crSeg(pts, i), p0 = sg[0], p1 = sg[1], p2 = sg[2], p3 = sg[3];
+  for (let q = 0; q < 3; q++) {
+    const k = XYZ[q];
+    const t1 = 0.5 * (p2[k] - p0[k]), t2 = 0.5 * (p3[k] - p1[k]);
+    outP[k] = hermite(p1[k], p2[k], t1, t2, u, false);
+    if (outT) outT[k] = hermite(p1[k], p2[k], t1, t2, u, true);
   }
-  return out;
+  return outP;
+}
+// centripetal sampling of n rings with ring count per segment proportional to chord length
+export class CRSampler {
+  constructor(n) { this.n = n; this.P = Array.from({ length: n }, () => new THREE.Vector3()); this.T = Array.from({ length: n }, () => new THREE.Vector3()); }
+  sample(pts) {
+    const l = pts.length, n = this.n;
+    let total = 0; const lens = this.lens || (this.lens = new Float64Array(32));
+    for (let i = 0; i < l - 1; i++) { const d = pts[i].distanceTo(pts[i + 1]); lens[i] = d; total += d; }
+    let acc = 0, seg = 0;
+    for (let r = 0; r < n; r++) {
+      const s = (r / (n - 1)) * total;
+      while (seg < l - 2 && acc + lens[seg] < s) { acc += lens[seg]; seg++; }
+      const u = lens[seg] > 1e-9 ? Math.min(1, Math.max(0, (s - acc) / lens[seg])) : 0;
+      const sg = crSeg(pts, seg), p0 = sg[0], p1 = sg[1], p2 = sg[2], p3 = sg[3];
+      let dt0 = Math.pow(p0.distanceToSquared(p1), 0.25), dt1 = Math.pow(p1.distanceToSquared(p2), 0.25), dt2 = Math.pow(p2.distanceToSquared(p3), 0.25);
+      if (dt1 < 1e-4) dt1 = 1; if (dt0 < 1e-4) dt0 = dt1; if (dt2 < 1e-4) dt2 = dt1;
+      const P = this.P[r], T = this.T[r];
+      for (let q = 0; q < 3; q++) {
+        const k = XYZ[q];
+        const x0 = p0[k], x1 = p1[k], x2 = p2[k], x3 = p3[k];
+        const t1 = ((x1 - x0) / dt0 - (x2 - x0) / (dt0 + dt1) + (x2 - x1) / dt1) * dt1;
+        const t2 = ((x2 - x1) / dt1 - (x3 - x1) / (dt1 + dt2) + (x3 - x2) / dt2) * dt1;
+        P[k] = hermite(x1, x2, t1, t2, u, false); T[k] = hermite(x1, x2, t1, t2, u, true);
+      }
+      T.normalize();
+    }
+    return this;
+  }
 }
 
 export function canvasTex(w, h, fill, { srgb = true, repeat = true, aniso = 8, mips = true } = {}) {
@@ -245,9 +248,10 @@ export function frameAlong(curve, n, upHint = null) {
   return out;
 }
 
-// 2-bone IK: root a, target c, lengths l1,l2, pole direction hint. Returns joint position.
+// 2-bone IK: root a, target c, lengths l1,l2, pole direction hint. Writes the joint position (no allocations).
+const _ikD = new THREE.Vector3(), _ikP = new THREE.Vector3();
 export function solveIK2(a, c, l1, l2, pole, outJoint) {
-  const d = new THREE.Vector3().subVectors(c, a);
+  const d = _ikD.subVectors(c, a);
   let dist = d.length();
   const maxR = (l1 + l2) * 0.9995, minR = Math.abs(l1 - l2) * 1.001 + 1e-4;
   const clamped = dist > maxR || dist < minR;
@@ -255,8 +259,7 @@ export function solveIK2(a, c, l1, l2, pole, outJoint) {
   d.normalize();
   const cosA = clamp((l1 * l1 + dist * dist - l2 * l2) / (2 * l1 * dist), -1, 1);
   const sinA = Math.sqrt(1 - cosA * cosA);
-  // perpendicular toward pole
-  const pp = pole.clone().sub(d.clone().multiplyScalar(pole.dot(d))).normalize();
+  const pp = _ikP.copy(pole).addScaledVector(d, -pole.dot(d)).normalize();
   outJoint.copy(a).addScaledVector(d, l1 * cosA).addScaledVector(pp, l1 * sinA);
   return clamped;
 }

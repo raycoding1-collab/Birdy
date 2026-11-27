@@ -265,7 +265,7 @@ void main() {
     const aperture = p.focal / p.fstop;
     for (const u of this.cocUniforms) {
       u.uNear.value = camera.near; u.uFar.value = camera.far; u.uFocus.value = Math.max(p.focus, p.focal * 1.5);
-      u.uAperture.value = aperture; u.uFocal.value = p.focal; u.uSensor.value = p.sensor; u.uWidthPx.value = this.w; u.uMaxCoc.value = p.maxCoc * (this.w / 1920);
+      u.uAperture.value = aperture; u.uFocal.value = p.focal; u.uSensor.value = p.sensor; u.uWidthPx.value = Math.max(this.w, this.h); u.uMaxCoc.value = p.maxCoc * (Math.max(this.w, this.h) / 1920);
     }
     let hdr = this.rtScene.texture;
     if (p.dof) {
@@ -278,7 +278,7 @@ void main() {
       this.run(m.dil, this.rtTile2);
       m.bokeh.uniforms.tHalf.value = this.rtHalf.texture; m.bokeh.uniforms.tTile.value = this.rtTile2.texture;
       m.bokeh.uniforms.uHalfTexel.value.set(1 / this.rtHalf.width, 1 / this.rtHalf.height);
-      m.bokeh.uniforms.uMaxR.value = p.maxCoc * (this.w / 1920) * 0.5;
+      m.bokeh.uniforms.uMaxR.value = p.maxCoc * (Math.max(this.w, this.h) / 1920) * 0.5;
       this.run(m.bokeh, this.rtBokeh);
     }
     m.comp.uniforms.tColor.value = this.rtScene.texture; m.comp.uniforms.tDepth.value = this.rtScene.depthTexture;

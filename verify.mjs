@@ -20,6 +20,8 @@ export const VIEWS = [
   { name: '5_wide_storefront_dof', t: 6.0, view: { pos: [-7.5, 1.6, 6.8], target: [0.6, 1.5, -3.2], focusPoint: [0, 1.1, 0], focal: 40, fstop: 2.2 } },
   { name: '6_hero34', t: 4.2, preset: 'hero' },
   { name: '7_closeup_preset', t: 8.3, preset: 'close' },
+  { name: '8_swallows_side', t: 5.18, preset: 'side' },
+  { name: '9_swallows_debug', t: 5.05, view: { pos: [3.2, 1.7, 1.2], target: [1.2, 2.05, -3.4], focusPoint: [1.5, 2.0, -3.4], focal: 50, fstop: 8 } },
 ];
 
 const server = createServer((req, res) => {

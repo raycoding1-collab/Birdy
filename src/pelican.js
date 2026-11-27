@@ -2,7 +2,7 @@
 // from a torso transform and a stabilised head transform; layered sculpted feathers on IK-solved wing bones;
 // IK legs to the pedals with webbed feet; translucent bill + gular pouch; blinking eyes; crest tuft.
 import * as THREE from 'three';
-import { Loft, TAU, LOOP, clamp, lerp, smoothstep, saturate, loopNoise, solveIK2, mergeGeos, tubeAlong, mulberry32, coastAmount } from './util.js';
+import { Loft, TAU, LOOP, clamp, lerp, smoothstep, saturate, loopNoise, solveIK2, mergeGeos, tubeAlong, mulberry32, coastAmount, crUniform, CRSampler } from './util.js';
 import { patch } from './materials.js';
 
 const V = (x, y, z = 0) => new THREE.Vector3(x, y, z);
@@ -165,7 +165,6 @@ export function buildPelican(T) {
     }
   }
   const tmpCurvePts = Array.from({ length: NK }, () => new THREE.Vector3());
-  const spineCurve = new THREE.CatmullRomCurve3(tmpCurvePts, false, 'catmullrom', 0.5);
   const qTorso = new THREE.Quaternion(), qHead = new THREE.Quaternion(), qTmp = new THREE.Quaternion();
   const mTorso = new THREE.Matrix4(), mHead = new THREE.Matrix4();
   const restPts = SPINE.map((k) => V(k[0], k[1], 0));
@@ -180,8 +179,7 @@ export function buildPelican(T) {
     }
     for (let i = 0; i < NR; i++) {
       const t = ringT(i);
-      spineCurve.getPoint(t, _p);
-      spineCurve.getTangent(t, _t).normalize();
+      crUniform(tmpCurvePts, t, _p, _t); _t.normalize();
       const hw = saturate(catmull1(keyHead, t));
       qTmp.copy(qTorso).slerp(qHead, hw);
       _b.copy(zAxis).applyQuaternion(qTmp);
@@ -200,9 +198,9 @@ export function buildPelican(T) {
         body.setRing(i, j, _p.x + _b.x * lat + _n.x * nn, _p.y + _b.y * lat + _n.y * nn, _p.z + _b.z * lat + _n.z * nn);
       }
     }
-    spineCurve.getPoint(0, _p); spineCurve.getTangent(0, _t).normalize();
+    crUniform(tmpCurvePts, 0, _p, _t); _t.normalize();
     body.setPole(0, _p.x - _t.x * 0.004, _p.y - _t.y * 0.004, _p.z - _t.z * 0.004);
-    spineCurve.getPoint(1, _p); spineCurve.getTangent(1, _t).normalize();
+    crUniform(tmpCurvePts, 1, _p, _t); _t.normalize();
     body.setPole(1, _p.x + _t.x * 0.004, _p.y + _t.y * 0.004, _p.z + _t.z * 0.004);
     body.finish(false);
   }
@@ -212,6 +210,7 @@ export function buildPelican(T) {
   const billBase = V(0.198, 1.654, 0); // in rest (lean) space; head group uses rest-space coordinates
   const billDir = V(Math.cos(-0.30), Math.sin(-0.30), 0);
   const billLen = 0.44;
+  let pouch = null;
   // upper mandible
   {
     const nR = 90, nA = 36;
@@ -280,6 +279,14 @@ export function buildPelican(T) {
     }
     L.finish();
     const m = new THREE.Mesh(L.geometry, M.pouch); m.castShadow = true; m.receiveShadow = true; head.add(m);
+    m.matrixAutoUpdate = false;
+    // sag weights for secondary jiggle: the hanging membrane moves, the rami (top) stay put
+    const sag = new Float32Array(L.pos.length / 3);
+    for (let i = 0; i < nR; i++) {
+      const s = i / (nR - 1), along = Math.pow(Math.sin(Math.PI * Math.min(1, s * 1.15)), 0.8);
+      for (let j = 0; j <= nA; j++) { const a = ((j % nA) / nA) * TAU, sa = Math.sin(a); sag[i * (nA + 1) + j] = sa < 0 ? Math.pow(-sa, 1.4) * along : 0; }
+    }
+    pouch = { loft: L, mesh: m, base: L.pos.slice(), sag, pivot: V(-0.004, -0.008, 0).applyAxisAngle(V(0, 0, 1), -0.30).add(billBase) };
   }
   // eyes (on head side near bill base), lids, orbital ring
   const eyes = [];
@@ -304,7 +311,7 @@ export function buildPelican(T) {
     const upP = new THREE.Group(), loP = new THREE.Group(); e.add(upP, loP); upP.add(up); loP.add(lo);
     up.rotation.x = 0; lo.rotation.x = Math.PI; // hemispheres: up covers +y, lo covers -y
     const ring = new THREE.Mesh(ringGeo, M.lid); e.add(ring);
-    eyes.push({ side, g: e, upP, loP, ring });
+    eyes.push({ side, g: e, upP, loP, ring, ball });
   }
   // crest tuft: tapered curved strands at the nape
   const crest = new THREE.Group(); head.add(crest);
@@ -371,7 +378,9 @@ export function buildPelican(T) {
   for (const l of legs) group.add(l.group);
 
   // ---------- pose evaluation ----------
-  const st = { headLook: new THREE.Euler() };
+  const st = { roll: 0, yaw: 0 };
+  const _eu = new THREE.Euler(), _m1 = new THREE.Matrix4(), _m2 = new THREE.Matrix4(), _v1 = new THREE.Vector3(), _v2 = new THREE.Vector3();
+  const CHEST = V(-0.2, 1.12, 0);
   function poseTorso(t, bike) {
     const ca = bike.crankAngle;
     const pump = 1 - coastAmount(t);
@@ -379,28 +388,49 @@ export function buildPelican(T) {
     const roll = 0.03 * Math.sin(ca) * pump + 0.006 * loopNoise(t, 41, 1, 3);
     const pitch = 0.012 * Math.cos(2 * ca + 0.4) * pump - 0.01 * coastAmount(t) + 0.006 * loopNoise(t, 42, 1, 2);
     const yaw = -0.02 * Math.sin(ca) * pump;
-    qTorso.setFromEuler(new THREE.Euler(roll, yaw, pitch, 'YXZ'));
-    mTorso.makeTranslation(-HIP_C.x, -HIP_C.y, 0);
-    mTorso.premultiply(new THREE.Matrix4().makeRotationFromQuaternion(qTorso));
-    mTorso.premultiply(new THREE.Matrix4().makeTranslation(HIP_C.x, HIP_C.y + bob, 0));
+    st.roll = roll;
+    qTorso.setFromEuler(_eu.set(roll, yaw, pitch, 'YXZ'));
+    // calm breathing: 4 breaths per loop, girth expands more than height
+    const br = 0.0065 * Math.sin(TAU * 4 * t / LOOP + 0.3);
+    _m1.makeTranslation(CHEST.x, CHEST.y, 0).multiply(_m2.makeScale(1 + br, 1 + br * 0.35, 1 + br)).multiply(_m2.makeTranslation(-CHEST.x, -CHEST.y, 0));
+    mTorso.makeTranslation(-HIP_C.x, -HIP_C.y, 0).multiply(_m1);
+    mTorso.premultiply(_m2.makeRotationFromQuaternion(qTorso));
+    mTorso.premultiply(_m2.makeTranslation(HIP_C.x, HIP_C.y + bob, 0));
   }
-  function bump(t, c, w) { const d = (t - c) / w; return Math.exp(-d * d); }
-  function window01(t, a, b, r) { return smoothstep(a - r, a, t) * (1 - smoothstep(b, b + r, t)); }
+  // glance envelope: smootherstep rise with a gentle overshoot-and-settle, softer release
+  function glance(t, a, b, r) {
+    const ss = (x) => x * x * x * (x * (x * 6 - 15) + 10);
+    const x = saturate((t - (a - r)) / r), y = saturate((t - b) / (r * 1.25));
+    const rise = ss(x) + 0.09 * Math.sin(Math.PI * x) * x * x;
+    const fall = ss(y) + 0.05 * Math.sin(Math.PI * y) * y;
+    return rise * (1 - fall);
+  }
+  function headYaw(t) { return -0.30 * glance(t, 3.5, 5.0, 0.62) + 0.27 * glance(t, 7.7, 9.0, 0.58) + 0.03 * loopNoise(t, 51, 1, 3); }
   function poseHead(t, bike) {
     // stabilised: head keeps world-level orientation; only 22% of the torso bob reaches it
-    const torsoPivot = HEAD_PIVOT.clone().applyMatrix4(mTorso);
-    const p = HEAD_PIVOT.clone().lerp(torsoPivot, 0.22);
-    // compensate bike lean so the head stays level in the world
-    const glanceShop = window01(t, 3.5, 5.0, 0.75);
-    const glanceCam = window01(t, 7.7, 9.0, 0.7);
-    const yaw = -0.30 * glanceShop + 0.26 * glanceCam + 0.03 * loopNoise(t, 51, 1, 3);
-    const pitch = -0.04 * glanceShop + 0.035 * glanceCam + 0.015 * loopNoise(t, 52, 2, 5) + 0.02;
-    const roll = -bike.lean * 0.9 + 0.012 * loopNoise(t, 53, 1, 3) + 0.05 * glanceCam;
-    qHead.setFromEuler(new THREE.Euler(roll, yaw, pitch, 'YXZ'));
+    const torsoPivot = _v1.copy(HEAD_PIVOT).applyMatrix4(mTorso);
+    const p = _v2.copy(HEAD_PIVOT).lerp(torsoPivot, 0.22);
+    const gS = glance(t, 3.5, 5.0, 0.62), gC = glance(t, 7.7, 9.0, 0.58);
+    const yaw = headYaw(t);
+    const pitch = -0.04 * gS + 0.035 * gC + 0.015 * loopNoise(t, 52, 2, 5) + 0.02;
+    const roll = -bike.lean * 0.9 + 0.012 * loopNoise(t, 53, 1, 3) + 0.05 * gC;
+    st.yaw = yaw;
+    qHead.setFromEuler(_eu.set(roll, yaw, pitch, 'YXZ'));
     mHead.makeTranslation(-HEAD_PIVOT.x, -HEAD_PIVOT.y, 0);
-    mHead.premultiply(new THREE.Matrix4().makeRotationFromQuaternion(qHead));
-    mHead.premultiply(new THREE.Matrix4().makeTranslation(p.x, p.y, p.z));
+    mHead.premultiply(_m2.makeRotationFromQuaternion(qHead));
+    mHead.premultiply(_m2.makeTranslation(p.x, p.y, p.z));
     head.matrix.copy(mHead); head.matrixWorldNeedsUpdate = true;
+  }
+  // eye saccades: [time, forward gaze, pitch]; quick 70 ms darts, loop-periodic (last == first)
+  const SACC = [[0.0, 0.16, 0.0], [1.15, 0.04, 0.04], [2.4, 0.22, -0.02], [3.55, -0.04, 0.03], [4.65, 0.12, 0.0], [6.0, 0.2, -0.03], [7.72, 0.0, 0.025], [9.15, 0.2, 0.0], [10.3, 0.09, 0.04], [11.25, 0.16, 0.0]];
+  function gaze(t) {
+    let g = SACC[SACC.length - 1][1], pt = SACC[SACC.length - 1][2];
+    for (let i = 0; i < SACC.length; i++) {
+      const prev = SACC[(i + SACC.length - 1) % SACC.length], cur = SACC[i];
+      const k = smoothstep(cur[0], cur[0] + 0.07, t);
+      if (t >= cur[0]) { g = lerp(prev[1], cur[1], k); pt = lerp(prev[2], cur[2], k); }
+    }
+    return [g, pt];
   }
   function blink(t) {
     const times = [2.1, 6.25, 6.55, 10.4];
@@ -428,17 +458,40 @@ export function buildPelican(T) {
     }
   }
 
-  const tmpM = new THREE.Matrix4();
+  const tmpM = new THREE.Matrix4(), tmpM2 = new THREE.Matrix4();
+  const TAIL_ROOT = V(-0.54, 1.004, 0);
   function update(t, bike) {
     poseTorso(t, bike);
     poseHead(t, bike);
     rebuildBody();
-    tailG.matrix.copy(mTorso); tailG.matrixWorldNeedsUpdate = true;
+    // tail: counter-balances the torso roll (rudder-like), slight lift on the down-beat
+    const tYaw = -st.roll * 1.7 + 0.03 * loopNoise(t, 91, 2, 5), tPitch = 0.02 * Math.cos(2 * bike.crankAngle) * (1 - coastAmount(t)) + 0.015 * loopNoise(t, 92, 3, 7);
+    tmpM.makeTranslation(TAIL_ROOT.x, TAIL_ROOT.y, 0).multiply(tmpM2.makeRotationY(tYaw)).multiply(tmpM2.makeRotationZ(tPitch)).multiply(tmpM2.makeTranslation(-TAIL_ROOT.x, -TAIL_ROOT.y, 0));
+    tailG.matrix.multiplyMatrices(mTorso, tmpM); tailG.matrixWorldNeedsUpdate = true;
     // tail flutter
     for (const tf of tailFeathers) {
       const fl = loopNoise(t, tf.seed, 19, 27) * 0.05 + loopNoise(t, tf.seed + 50, 2, 4) * 0.04;
-      tmpM.makeRotationY(fl * 0.4).multiply(new THREE.Matrix4().makeRotationZ(fl));
+      tmpM.makeRotationY(fl * 0.4).multiply(tmpM2.makeRotationZ(fl));
       tf.piv.matrix.copy(tf.piv.userData.rest).multiply(tmpM);
+    }
+    // gular pouch: soft-body jiggle (pedal pumping, cobbles, lag behind head turns) + a little greeting "smile"
+    {
+      const ca = bike.crankAngle, pump = 1 - coastAmount(t);
+      const yawRate = (headYaw(t + 0.02) - headYaw(t - 0.02)) / 0.04;
+      const jy = 0.0034 * Math.sin(2 * ca - 1.1) * pump + 0.0024 * loopNoise(t, 81, 25, 31) + 0.0012 * loopNoise(t, 82, 3, 6);
+      const jz = 0.0018 * Math.sin(ca - 0.7) * pump + 0.001 * loopNoise(t, 83, 4, 8) - 0.0045 * yawRate;
+      const L = pouch.loft, P = L.pos, B = pouch.base, W = pouch.sag;
+      for (let v = 0, n = W.length; v < n; v++) { const w = W[v]; const k = v * 3; P[k] = B[k]; P[k + 1] = B[k + 1] + jy * w; P[k + 2] = B[k + 2] + jz * w; }
+      L.finish(false);
+      const open = 0.06 * glance(t, 8.05, 8.55, 0.16) + 0.012 * glance(t, 4.2, 4.5, 0.12);
+      const pv = pouch.pivot;
+      pouch.mesh.matrix.makeTranslation(pv.x, pv.y, pv.z).multiply(tmpM2.makeRotationZ(-open)).multiply(tmpM.makeTranslation(-pv.x, -pv.y, -pv.z));
+      pouch.mesh.matrixWorldNeedsUpdate = true;
+    }
+    // eye saccades (eyes on the sides: +gaze turns each eye toward the bill)
+    {
+      const [g, pt] = gaze(t);
+      for (const e of eyes) e.ball.rotation.set(-pt, g * e.side, 0);
     }
     // crest sway
     crest.rotation.set(loopNoise(t, 61, 7, 12) * 0.08, loopNoise(t, 62, 5, 9) * 0.1, loopNoise(t, 63, 9, 15) * 0.1 - 0.05);
@@ -477,24 +530,25 @@ function buildWing(M, side) {
   const S = new THREE.Vector3(), E = new THREE.Vector3(), W = new THREE.Vector3();
   const frames = [new THREE.Matrix4(), new THREE.Matrix4(), new THREE.Matrix4()];
   const out = V(0, 0, side);
+  const gc = new THREE.Vector3(), gx = new THREE.Vector3(), gy = new THREE.Vector3(), hz = new THREE.Vector3(), wn = new THREE.Vector3();
+  const tx = new THREE.Vector3(), ty = new THREE.Vector3(), tz = new THREE.Vector3(), ta = new THREE.Vector3();
+  const mk = (a, b, m) => {
+    tx.subVectors(b, a).normalize();
+    tz.copy(wn).addScaledVector(tx, -wn.dot(tx)).normalize();
+    ty.crossVectors(tz, tx);
+    m.makeBasis(tx, ty, tz).setPosition(a);
+  };
   function solve(mTorso, grip) {
     S.copy(S0).applyMatrix4(mTorso);
-    const gc = new THREE.Vector3().setFromMatrixPosition(grip);
-    const gx = new THREE.Vector3().setFromMatrixColumn(grip, 0); // along grip (backwards)
-    const gy = new THREE.Vector3().setFromMatrixColumn(grip, 1); // up
+    gc.setFromMatrixPosition(grip);
+    gx.setFromMatrixColumn(grip, 0); // along grip (backwards)
+    gy.setFromMatrixColumn(grip, 1); // up
     W.copy(gc).addScaledVector(gy, 0.024).addScaledVector(gx, -0.012);
-    const pl = pole.clone();
-    solveIK2(S, W, L1, L2, pl, E);
-    const n = new THREE.Vector3().subVectors(E, S).cross(new THREE.Vector3().subVectors(W, S)).normalize().multiplyScalar(side);
-    const mk = (a, b, m) => {
-      const x = new THREE.Vector3().subVectors(b, a).normalize();
-      const z = n.clone().sub(x.clone().multiplyScalar(n.dot(x))).normalize();
-      const y = new THREE.Vector3().crossVectors(z, x);
-      m.makeBasis(x, y, z).setPosition(a);
-    };
+    solveIK2(S, W, L1, L2, pole, E);
+    wn.subVectors(E, S).cross(ta.subVectors(W, S)).normalize().multiplyScalar(side);
     mk(S, E, frames[0]); mk(E, W, frames[1]);
     // hand frame from grip: x along grip, y up, z outward (away from bike)
-    const hz = new THREE.Vector3().setFromMatrixColumn(grip, 2).multiplyScalar(side < 0 ? -1 : 1);
+    hz.setFromMatrixColumn(grip, 2).multiplyScalar(side < 0 ? -1 : 1);
     frames[2].makeBasis(gx, gy, hz).setPosition(gc);
   }
   // rest pose (bike at rest): approximate grip frame for building
@@ -592,15 +646,17 @@ function buildWing(M, side) {
   const knobG = new THREE.SphereGeometry(0.024, 18, 14); knobG.setAttribute('color', new THREE.BufferAttribute(new Float32Array(knobG.attributes.position.count * 3).fill(0.95), 3));
   const knob = new THREE.Mesh(knobG, M.featherBody); knob.scale.set(1.3, 1, 1); knob.position.set(-0.012, 0.022, 0.004); knob.castShadow = true;
   bones[2].add(knob);
-  const tmpTan = new THREE.Vector3();
+  const armS = new CRSampler(40), armPts = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
+  const ab = new THREE.Vector3(), ah = new THREE.Vector3();
   function rebuildArm() {
-    const c = new THREE.CatmullRomCurve3([S.clone(), S.clone().lerp(E, 0.5), E.clone(), E.clone().lerp(W, 0.5), W.clone()]);
-    const n = new THREE.Vector3().subVectors(E, S).cross(new THREE.Vector3().subVectors(W, S)).normalize().multiplyScalar(side);
+    armPts[0].copy(S); armPts[1].copy(S).lerp(E, 0.5); armPts[2].copy(E); armPts[3].copy(E).lerp(W, 0.5); armPts[4].copy(W);
+    armS.sample(armPts);
+    const n = wn;
     for (let i = 0; i < 40; i++) {
       const u = i / 39;
-      const p = c.getPointAt(u); c.getTangentAt(u, tmpTan);
-      const b = n.clone().sub(tmpTan.clone().multiplyScalar(n.dot(tmpTan))).normalize();  // wing-plane normal (outward)
-      const h = new THREE.Vector3().crossVectors(b, tmpTan).normalize();               // in-plane
+      const p = armS.P[i], tmpTan = armS.T[i];
+      const b = ab.copy(n).addScaledVector(tmpTan, -n.dot(tmpTan)).normalize();  // wing-plane normal (outward)
+      const h = ah.crossVectors(b, tmpTan).normalize();                          // in-plane
       const endK = Math.min(1, Math.sqrt(Math.min(u, 1 - u) / 0.04) + 0.15);
       const thick = armThick(u) * endK;
       const chord = lerp(0.054, 0.028, u) * endK;
@@ -610,8 +666,8 @@ function buildWing(M, side) {
         arm.setRing(i, j, p.x + b.x * x + h.x * y, p.y + b.y * x + h.y * y, p.z + b.z * x + h.z * y);
       }
     }
-    c.getTangentAt(0, tmpTan); arm.setPole(0, S.x - tmpTan.x * 0.01, S.y - tmpTan.y * 0.01, S.z - tmpTan.z * 0.01);
-    c.getTangentAt(1, tmpTan); arm.setPole(1, W.x + tmpTan.x * 0.01, W.y + tmpTan.y * 0.01, W.z + tmpTan.z * 0.01);
+    { const t0 = armS.T[0]; arm.setPole(0, S.x - t0.x * 0.01, S.y - t0.y * 0.01, S.z - t0.z * 0.01); }
+    { const t1 = armS.T[39]; arm.setPole(1, W.x + t1.x * 0.01, W.y + t1.y * 0.01, W.z + t1.z * 0.01); }
     arm.finish(false);
   }
   return {
@@ -697,28 +753,36 @@ function buildLeg(M, side) {
     const cm = new THREE.Mesh(mergeGeos(claws), M.claw); cm.castShadow = true; foot.add(cm);
   }
   const H = new THREE.Vector3(), K = new THREE.Vector3(), A = new THREE.Vector3(), FB = new THREE.Vector3();
-  const tmpT = new THREE.Vector3();
+  const thighPts = Array.from({ length: 4 }, () => new THREE.Vector3()), shinPts = Array.from({ length: 5 }, () => new THREE.Vector3());
+  const fx = new THREE.Vector3(), fe1 = new THREE.Vector3(), fe2 = new THREE.Vector3(), fb = new THREE.Vector3(), fr = new THREE.Vector3(), fro = new THREE.Vector3();
+  const fd = new THREE.Vector3(), fn = new THREE.Vector3(), fy = new THREE.Vector3(), fM = new THREE.Matrix4(), UP = V(0, 1, 0), XA = V(1, 0, 0);
+  const thighR = (u, o) => { const r = lerp(0.08, 0.05, smoothstep(0, 1, u)) + smoothstep(0.8, 1.0, u) * 0.012; o[0] = r; o[1] = r * 0.94; return o; };
+  const shinR = (u, o) => {
+    const kneeB = Math.exp(-Math.pow((u - 0.22) / 0.08, 2)) * 0.006, ank = Math.exp(-Math.pow((u - 0.82) / 0.05, 2)) * 0.004;
+    const r = lerp(0.034, 0.022, smoothstep(0.1, 0.8, u)) + kneeB * 1.3 + ank; o[0] = r; o[1] = r * 1.1; return o;
+  };
   let lastClamp = false;
+  const samplers = new Map(), tb = new THREE.Vector3(), tn = new THREE.Vector3(), Z = V(0, 0, 1), RR = [0, 0];
+  const trig = new Map();
   function buildTube(loft, pts, rFn, nRad) {
-    const c = new THREE.CatmullRomCurve3(pts, false, 'centripetal');
     const n = loft.nRings;
-    let prevB = null;
+    let smp = samplers.get(loft); if (!smp) { smp = new CRSampler(n); samplers.set(loft, smp); }
+    let tr = trig.get(nRad); if (!tr) { tr = new Float64Array(nRad * 2); for (let j = 0; j < nRad; j++) { tr[j * 2] = Math.cos((j / nRad) * TAU); tr[j * 2 + 1] = Math.sin((j / nRad) * TAU); } trig.set(nRad, tr); }
+    smp.sample(pts);
     for (let i = 0; i < n; i++) {
       const u = i / (n - 1);
-      const p = c.getPointAt(u); c.getTangentAt(u, tmpT);
-      let b = prevB ? prevB.clone().sub(tmpT.clone().multiplyScalar(prevB.dot(tmpT))).normalize() : new THREE.Vector3().crossVectors(tmpT, V(0, 0, 1)).normalize();
-      if (!prevB && b.lengthSq() < 0.5) b = V(1, 0, 0);
-      prevB = b;
-      const nn = new THREE.Vector3().crossVectors(b, tmpT).normalize();
-      const r = rFn(u);
+      const p = smp.P[i], tt = smp.T[i];
+      if (i === 0) { tb.crossVectors(tt, Z).normalize(); if (tb.lengthSq() < 0.5) tb.set(1, 0, 0); }
+      else tb.addScaledVector(tt, -tb.dot(tt)).normalize();
+      tn.crossVectors(tb, tt).normalize();
+      const r = rFn(u, RR);
       for (let j = 0; j < nRad; j++) {
-        const a = (j / nRad) * TAU;
-        const x = Math.cos(a) * r[0], y = Math.sin(a) * r[1];
-        loft.setRing(i, j, p.x + b.x * x + nn.x * y, p.y + b.y * x + nn.y * y, p.z + b.z * x + nn.z * y);
+        const x = tr[j * 2] * r[0], y = tr[j * 2 + 1] * r[1];
+        loft.setRing(i, j, p.x + tb.x * x + tn.x * y, p.y + tb.y * x + tn.y * y, p.z + tb.z * x + tn.z * y);
       }
     }
-    const p0 = c.getPointAt(0), t0 = c.getTangentAt(0), p1 = c.getPointAt(1), t1 = c.getTangentAt(1);
-    const r0 = rFn(0)[0] * 0.6, r1 = rFn(1)[0] * 0.6;
+    const p0 = smp.P[0], t0 = smp.T[0], p1 = smp.P[n - 1], t1 = smp.T[n - 1];
+    const r0 = rFn(0, RR)[0] * 0.6, r1 = rFn(1, RR)[0] * 0.6;
     loft.setPole(0, p0.x - t0.x * r0, p0.y - t0.y * r0, p0.z - t0.z * r0);
     loft.setPole(1, p1.x + t1.x * r1, p1.y + t1.y * r1, p1.z + t1.z * r1);
     loft.finish(false);
@@ -733,35 +797,29 @@ function buildLeg(M, side) {
       lastClamp = solveIK2(H, A, L1, L2, pole, K);
       foot.matrix.copy(pedal); foot.matrixWorldNeedsUpdate = true;
       // feathered thigh ("trousers"): from inside the body to just above the knee, fringe flare at the end
-      const kn = H.clone().lerp(K, 0.96);
-      buildTube(thigh, [H.clone().lerp(K, -0.15), H.clone().lerp(K, 0.3), H.clone().lerp(K, 0.62), kn], (u) => {
-        const r = lerp(0.08, 0.05, smoothstep(0, 1, u)) + smoothstep(0.8, 1.0, u) * 0.012;
-        return [r, r * 0.94];
-      }, 18);
+      thighPts[0].copy(H).lerp(K, -0.15); thighPts[1].copy(H).lerp(K, 0.3); thighPts[2].copy(H).lerp(K, 0.62); thighPts[3].copy(H).lerp(K, 0.96);
+      buildTube(thigh, thighPts, thighR, 18);
       // fringe: feathers pointing down the leg around the thigh end
       {
-        const ax = new THREE.Vector3().subVectors(K, H).normalize();
-        const ref = Math.abs(ax.y) < 0.9 ? V(0, 1, 0) : V(1, 0, 0);
-        const e1 = new THREE.Vector3().crossVectors(ax, ref).normalize(), e2 = new THREE.Vector3().crossVectors(ax, e1);
-        const base = H.clone().lerp(K, 0.8);
+        const ax = fx.subVectors(K, H).normalize();
+        const ref = Math.abs(ax.y) < 0.9 ? UP : XA;
+        const e1 = fe1.crossVectors(ax, ref).normalize(), e2 = fe2.crossVectors(ax, e1);
+        const base = fb.copy(H).lerp(K, 0.8);
         for (let k = 0; k < fringe.length; k++) {
           const a = (k / fringe.length) * TAU + 0.3 * side;
-          const radial = e1.clone().multiplyScalar(Math.cos(a)).addScaledVector(e2, Math.sin(a));
-          const root = base.clone().addScaledVector(radial, 0.052);
-          const dir = ax.clone().addScaledVector(radial, 0.25).normalize();
-          const nrm = radial.clone().sub(dir.clone().multiplyScalar(radial.dot(dir))).normalize();
-          fringeIM.setMatrixAt(k, basisM(dir, new THREE.Vector3().crossVectors(nrm, dir), nrm, root));
+          const radial = fr.copy(e1).multiplyScalar(Math.cos(a)).addScaledVector(e2, Math.sin(a));
+          const root = fro.copy(base).addScaledVector(radial, 0.052);
+          const dir = fd.copy(ax).addScaledVector(radial, 0.25).normalize();
+          const nrm = fn.copy(radial).addScaledVector(dir, -radial.dot(dir)).normalize();
+          fy.crossVectors(nrm, dir);
+          fM.makeBasis(dir, fy, nrm).setPosition(root);
+          fringeIM.setMatrixAt(k, fM);
         }
         fringeIM.instanceMatrix.needsUpdate = true;
       }
       // bare shin: from mid-thigh through knee, ankle and down into the foot base (continuous)
-      const mid = K.clone().lerp(A, 0.5);
-      buildTube(shin, [H.clone().lerp(K, 0.55), K.clone(), mid, A.clone(), FB.clone()], (u) => {
-        const kneeB = Math.exp(-Math.pow((u - 0.22) / 0.08, 2)) * 0.006;
-        const ank = Math.exp(-Math.pow((u - 0.82) / 0.05, 2)) * 0.004;
-        const r = lerp(0.034, 0.022, smoothstep(0.1, 0.8, u)) + kneeB * 1.3 + ank;
-        return [r, r * 1.1];
-      }, 14);
+      shinPts[0].copy(H).lerp(K, 0.55); shinPts[1].copy(K); shinPts[2].copy(K).lerp(A, 0.5); shinPts[3].copy(A); shinPts[4].copy(FB);
+      buildTube(shin, shinPts, shinR, 14);
     },
   };
 }
