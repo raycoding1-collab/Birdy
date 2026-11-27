@@ -2,59 +2,160 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=overlays-content">
 <title>A Pelican Riding a Bicycle</title>
-<meta name="description" content="A white pelican pedals a cherry-red cruiser down a sunlit Mediterranean village street — a self-contained real-time Three.js short.">
+<meta name="description" content="A white pelican pedals a cherry-red cruiser down a sunlit Mediterranean village street — an interactive real-time 3D short.">
+<meta name="theme-color" content="#0d0c0b">
+<meta name="color-scheme" content="dark">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Pelican">
+<meta name="format-detection" content="telephone=no">
 <style>
-  :root { color-scheme: dark; --glass: rgba(18, 18, 22, 0.42); --line: rgba(255, 255, 255, 0.14); --ink: #f6f1e7; --mute: rgba(246, 241, 231, 0.62); }
-  * { box-sizing: border-box; }
-  html, body { margin: 0; height: 100%; background: #0d0c0b; overflow: hidden; font-family: ui-sans-serif, -apple-system, "SF Pro Text", "Segoe UI", system-ui, Roboto, "Helvetica Neue", Arial, sans-serif; -webkit-font-smoothing: antialiased; }
-  #c { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
+  /* VOICE: a quiet cinema lobby — the film is the page, chrome stays out of the way.
+     IDEA: a projected short; the UI behaves like a theatre usher's torch, there when you need it.
+     PICTURE: the live 3D scene, edge to edge on every screen (portrait gets its own framing).
+     COLOUR and TYPE: warm projector black, Mediterranean cream ink, cherry-red record dot; a Didone title.
+     LAYOUT: one full-bleed screen; intro card centred, controls float in safe areas, panel as a side card / bottom sheet. */
+  :root { color-scheme: dark; --glass: rgba(18, 17, 16, 0.46); --line: rgba(255, 248, 235, 0.14); --ink: #f7f1e6; --mute: rgba(247, 241, 230, 0.66);
+    --sat: env(safe-area-inset-top, 0px); --sar: env(safe-area-inset-right, 0px); --sab: env(safe-area-inset-bottom, 0px); --sal: env(safe-area-inset-left, 0px); }
+  * { box-sizing: border-box; min-width: 0; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; width: 100%; height: 100%; background: #0d0c0b; overflow: hidden; overscroll-behavior: none;
+    font-family: ui-sans-serif, -apple-system, "SF Pro Text", "Segoe UI", system-ui, Roboto, "Helvetica Neue", Arial, sans-serif; -webkit-font-smoothing: antialiased; color: var(--ink); }
+  body { position: fixed; inset: 0; height: 100dvh; touch-action: none; -webkit-user-select: none; user-select: none; }
+  #c { position: fixed; inset: 0; width: 100vw; height: 100vh; height: 100dvh; display: block; touch-action: none; outline: none; }
+  video.src { position: fixed; width: 2px; height: 2px; left: -10px; top: -10px; opacity: 0; pointer-events: none; }
   #ui { position: fixed; inset: 0; pointer-events: none; }
-  .badge { position: absolute; left: 22px; bottom: 22px; padding: 9px 16px 9px 15px; border-radius: 999px; background: rgba(12, 12, 14, 0.5); border: 1px solid var(--line);
+  #ui > * { pointer-events: auto; }
+  #ui > .hint, #ui > .toast, #ui > .recov { pointer-events: none; }
+  button { font: inherit; color: inherit; }
+  :focus-visible { outline: 2px solid #ffd59a; outline-offset: 2px; }
+
+  .badge { position: absolute; left: calc(18px + var(--sal)); bottom: calc(20px + var(--sab)); padding: 9px 15px; border-radius: 999px; background: rgba(12, 11, 10, 0.5); border: 1px solid var(--line);
     color: var(--ink); font-size: 11.5px; letter-spacing: 0.22em; font-weight: 600; backdrop-filter: blur(14px) saturate(1.2); -webkit-backdrop-filter: blur(14px) saturate(1.2);
-    box-shadow: 0 6px 24px rgba(0,0,0,0.25); transition: opacity .6s ease; user-select: none; }
-  .badge.dim { opacity: 0.72; }
-  .bar { position: absolute; left: 50%; bottom: 20px; transform: translateX(-50%); display: flex; align-items: center; gap: 6px; padding: 6px; border-radius: 999px;
+    box-shadow: 0 6px 24px rgba(0,0,0,0.25); transition: opacity .6s ease, transform .6s ease; user-select: none; white-space: nowrap; pointer-events: none; }
+  .bar { position: absolute; left: 50%; bottom: calc(18px + var(--sab)); transform: translateX(-50%); display: flex; align-items: center; gap: 4px; padding: 5px; border-radius: 999px;
     background: var(--glass); border: 1px solid var(--line); backdrop-filter: blur(18px) saturate(1.3); -webkit-backdrop-filter: blur(18px) saturate(1.3);
-    box-shadow: 0 10px 40px rgba(0,0,0,0.32), inset 0 1px 0 rgba(255,255,255,0.08); pointer-events: auto; transition: opacity .45s ease, transform .45s ease; overflow: hidden; }
-  .bar.hide { opacity: 0; transform: translateX(-50%) translateY(14px); pointer-events: none; }
-  .btn, .seg button { appearance: none; border: 0; background: transparent; color: var(--ink); font: inherit; font-size: 12.5px; font-weight: 550; letter-spacing: 0.01em; cursor: pointer;
-    height: 34px; padding: 0 14px; border-radius: 999px; display: inline-flex; align-items: center; gap: 8px; transition: background .2s ease, color .2s ease; white-space: nowrap; }
+    box-shadow: 0 10px 40px rgba(0,0,0,0.32), inset 0 1px 0 rgba(255,255,255,0.08); transition: opacity .45s ease, transform .45s cubic-bezier(.2,.7,.2,1); overflow: hidden; max-width: calc(100vw - 24px - var(--sal) - var(--sar)); }
+  body.ui-off .bar { opacity: 0; transform: translateX(-50%) translateY(16px); pointer-events: none; }
+  body.ui-off .badge { opacity: 0.0; transform: translateY(8px); }
+  body.ui-off #c { cursor: none; }
+  .btn, .seg button { appearance: none; border: 0; background: transparent; color: var(--ink); font-size: 12.5px; font-weight: 560; letter-spacing: 0.01em; cursor: pointer;
+    height: 36px; padding: 0 14px; border-radius: 999px; display: inline-flex; align-items: center; justify-content: center; gap: 8px; transition: background .2s ease, color .2s ease; white-space: nowrap; flex: none; }
   .btn:hover, .seg button:hover { background: rgba(255,255,255,0.10); }
-  .btn.icon { width: 34px; padding: 0; justify-content: center; }
-  .seg { display: flex; gap: 2px; padding: 2px; border-radius: 999px; background: rgba(0,0,0,0.18); }
-  .seg button { height: 30px; padding: 0 12px; color: var(--mute); }
-  .seg button.on { background: rgba(255,255,255,0.16); color: var(--ink); box-shadow: inset 0 1px 0 rgba(255,255,255,0.12); }
-  .btn.rec { background: rgba(255, 77, 77, 0.12); }
-  .btn.rec:hover { background: rgba(255, 77, 77, 0.22); }
-  .sep { width: 1px; height: 20px; background: var(--line); margin: 0 2px; }
-  .time { position: absolute; left: 18px; right: 18px; bottom: 0; height: 2px; background: rgba(255,255,255,0.08); border-radius: 2px; overflow: hidden; }
+  .btn:active, .seg button:active { transform: scale(0.96); }
+  .btn.icon { width: 38px; padding: 0; }
+  .seg { display: flex; gap: 2px; padding: 2px; border-radius: 999px; background: rgba(0,0,0,0.2); flex: none; }
+  .seg button { height: 32px; padding: 0 12px; color: var(--mute); }
+  .seg button.on { background: rgba(255,255,255,0.17); color: var(--ink); box-shadow: inset 0 1px 0 rgba(255,255,255,0.12); }
+  .seg .s { display: none; }
+  .btn.rec { background: rgba(255, 90, 77, 0.13); margin-left: 2px; }
+  .btn.rec:hover { background: rgba(255, 90, 77, 0.24); }
+  .btn.rec.wide { width: 100%; justify-content: center; margin: 10px 0 6px; height: 42px; font-size: 13px; }
+  .btn[hidden], .recnote[hidden] { display: none !important; }
+  .time { position: absolute; left: 22px; right: 22px; bottom: 0; height: 2px; background: rgba(255,255,255,0.08); border-radius: 2px; overflow: hidden; pointer-events: none; }
   .time .fill { height: 100%; background: linear-gradient(90deg, #ffd9a0, #ffb36b); transform-origin: left; transform: scaleX(0); }
-  .hint { position: absolute; left: 50%; top: 22px; transform: translateX(-50%); padding: 7px 14px; border-radius: 999px; background: rgba(12,12,14,0.45); color: var(--mute);
-    border: 1px solid var(--line); font-size: 12px; letter-spacing: 0.04em; opacity: 0; transition: opacity .4s ease; backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); }
-  .hint.on { opacity: 1; }
-  .recov { position: absolute; inset: 0; display: grid; place-items: end center; padding-bottom: 28px; opacity: 0; transition: opacity .4s ease; pointer-events: none; }
+  .hint, .toast { position: absolute; left: 50%; top: calc(18px + var(--sat)); transform: translateX(-50%); padding: 8px 15px; border-radius: 999px; background: rgba(12,11,10,0.5); color: var(--mute);
+    border: 1px solid var(--line); font-size: 12.5px; letter-spacing: 0.02em; opacity: 0; transition: opacity .4s ease; backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); white-space: nowrap; max-width: calc(100vw - 32px); overflow: hidden; text-overflow: ellipsis; }
+  .hint.on, .toast.on { opacity: 1; }
+  .toast { top: calc(62px + var(--sat)); color: var(--ink); }
+  body.ui-off .hint { opacity: 0; }
+
+  .panel { position: absolute; right: calc(16px + var(--sar)); top: calc(16px + var(--sat)); width: min(380px, calc(100vw - 32px)); max-height: calc(100dvh - 120px - var(--sat) - var(--sab)); overflow: auto;
+    padding: 20px 20px 16px; border-radius: 20px; background: rgba(16, 15, 14, 0.72); border: 1px solid var(--line); backdrop-filter: blur(22px) saturate(1.3); -webkit-backdrop-filter: blur(22px) saturate(1.3);
+    box-shadow: 0 18px 60px rgba(0,0,0,0.45); touch-action: pan-y; user-select: text; -webkit-user-select: text; animation: pin .35s cubic-bezier(.2,.7,.2,1); }
+  .panel[hidden] { display: none; }
+  @keyframes pin { from { opacity: 0; transform: translateY(-8px) scale(.98); } }
+  .panel h2 { font-family: "Didot", "Bodoni 72", "Bodoni MT", "Playfair Display", Georgia, "Times New Roman", serif; font-weight: 400; font-size: 26px; line-height: 1.08; margin: 0 40px 10px 0; text-wrap: balance; }
+  .panel h3 { font-size: 13px; font-weight: 650; margin: 18px 0 8px; color: var(--ink); }
+  .panel p { margin: 0 0 8px; font-size: 14px; line-height: 1.5; color: var(--mute); }
+  .panel .lede { font-size: 15px; color: var(--ink); opacity: .88; }
+  .panel .small { font-size: 13px; }
+  .panel .dim { opacity: .8; }
+  .panel b { color: var(--ink); font-weight: 600; }
+  .panel .pclose { position: absolute; right: 10px; top: 10px; }
+  .panel .seg.mode { display: inline-flex; margin-bottom: 8px; }
+  .panel .seg.mode button { padding: 0 16px; }
+  .keys { list-style: none; padding: 0; margin: 0; font-size: 13px; color: var(--mute); line-height: 1.5; }
+  .keys li { margin: 0 0 7px; }
+  .keys .ico svg { width: 13px; height: 13px; vertical-align: -2px; }
+  kbd { font: 600 11px/1 ui-sans-serif, system-ui, sans-serif; padding: 3px 6px; border-radius: 6px; border: 1px solid var(--line); background: rgba(255,255,255,0.06); color: var(--ink); }
+
+  .recov { position: absolute; inset: 0; display: grid; place-items: end center; padding-bottom: calc(28px + var(--sab)); opacity: 0; transition: opacity .4s ease; }
   .recov.on { opacity: 1; }
-  .recov .card { width: min(440px, 90vw); padding: 14px 18px 16px; border-radius: 16px; background: rgba(14,14,16,0.6); border: 1px solid var(--line); color: var(--ink);
-    backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px); box-shadow: 0 12px 40px rgba(0,0,0,0.35); }
-  .recov .rt { font-size: 12px; letter-spacing: 0.18em; text-transform: uppercase; font-weight: 650; }
-  .recov .rs { font-size: 12px; color: var(--mute); margin: 6px 0 10px; font-variant-numeric: tabular-nums; }
+  .recov .card { width: min(440px, 90vw); padding: 14px 18px 16px; border-radius: 16px; background: rgba(14,14,16,0.62); border: 1px solid var(--line); color: var(--ink); backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px); }
+  .recov .rt { font-size: 13px; font-weight: 650; }
+  .recov .rs { font-size: 12.5px; color: var(--mute); margin: 6px 0 10px; font-variant-numeric: tabular-nums; }
   .pbar { height: 4px; border-radius: 4px; background: rgba(255,255,255,0.1); overflow: hidden; }
   .pfill { height: 100%; background: linear-gradient(90deg, #ff8f6b, #ffd29a); transform-origin: left; transform: scaleX(0); transition: transform .12s linear; }
-  body.recording .bar, body.recording .badge, body.recording .hint { opacity: 0 !important; pointer-events: none; }
-  body.capture #ui { display: none; }
-  #loading { position: fixed; inset: 0; display: grid; place-items: center; background: radial-gradient(ellipse at 50% 60%, #2a1f17, #0d0c0b 70%); color: var(--ink); transition: opacity .8s ease; z-index: 5; }
-  #loading.hidden { opacity: 0; pointer-events: none; }
-  #loading .t { font-size: 12px; letter-spacing: 0.32em; font-weight: 650; text-align: center; }
-  #loading .m { margin-top: 12px; font-size: 12px; color: var(--mute); text-align: center; letter-spacing: 0.04em; }
-  @media (max-width: 760px) { .seg button { padding: 0 8px; font-size: 11.5px; } .btn.rec span { display: none; } .badge { font-size: 10px; bottom: 76px; } }
+  body.recording .bar, body.recording .badge, body.recording .hint, body.recording .panel { opacity: 0 !important; pointer-events: none; }
+  body.capture #ui, body.capture #intro { display: none; }
+  body.intro #ui { opacity: 0; pointer-events: none; }
+  body.intro #ui > * { pointer-events: none; }
+  #ui { transition: opacity .6s ease; }
+  body.immersive .badge { opacity: 0; }
+
+  /* intro card: sits over the already-running scene; one tap enters fullscreen with sound */
+  #intro { position: fixed; inset: 0; z-index: 5; display: grid; place-items: center; padding: calc(24px + var(--sat)) calc(24px + var(--sar)) calc(24px + var(--sab)) calc(24px + var(--sal));
+    background: radial-gradient(ellipse at 50% 58%, #34261b 0%, #15110e 58%, #0b0a09 100%); transition: background .9s ease, opacity .7s ease, backdrop-filter .9s ease; cursor: pointer; touch-action: manipulation; }
+  body.ready #intro { background: radial-gradient(ellipse at 50% 50%, rgba(13,11,9,0.18), rgba(10,9,8,0.62)); backdrop-filter: blur(6px) saturate(1.05); -webkit-backdrop-filter: blur(6px) saturate(1.05); }
+  #intro.gone { opacity: 0; pointer-events: none; }
+  #intro .in { text-align: center; max-width: 640px; }
+  #intro h1 { font-family: "Didot", "Bodoni 72", "Bodoni MT", "Playfair Display", Georgia, "Times New Roman", serif; font-weight: 400; font-size: clamp(34px, 6.4vw, 64px); line-height: 1.02; margin: 0 0 14px; text-wrap: balance; letter-spacing: -0.01em; text-shadow: 0 2px 30px rgba(0,0,0,0.35); }
+  #intro p { margin: 0 auto 26px; max-width: 30em; font-size: clamp(15px, 2.1vw, 17px); line-height: 1.5; color: var(--mute); text-wrap: balance; }
+  #enter { appearance: none; border: 1px solid rgba(255,248,235,0.28); background: rgba(255,248,235,0.12); color: var(--ink); width: 84px; height: 84px; border-radius: 50%; display: inline-grid; place-items: center;
+    cursor: pointer; backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); transition: transform .25s ease, background .25s ease; position: relative; }
+  #enter svg { width: 30px; height: 30px; margin-left: 4px; }
+  #enter::after { content: ""; position: absolute; inset: -9px; border-radius: 50%; border: 1px solid rgba(255,248,235,0.25); animation: ring 2.4s ease-out infinite; }
+  @keyframes ring { 0% { transform: scale(.9); opacity: .9; } 100% { transform: scale(1.35); opacity: 0; } }
+  #intro:hover #enter { transform: scale(1.05); background: rgba(255,248,235,0.2); }
+  #intro .sub { margin-top: 18px; font-size: 13px; color: var(--mute); letter-spacing: 0.02em; min-height: 1.4em; font-variant-numeric: tabular-nums; }
+  #intro .load { width: 180px; height: 2px; margin: 12px auto 0; background: rgba(255,255,255,0.1); border-radius: 2px; overflow: hidden; transition: opacity .5s ease; }
+  #intro .load div { height: 100%; width: 100%; background: linear-gradient(90deg, #ffd9a0, #ffb36b); transform-origin: left; transform: scaleX(0); transition: transform .3s ease; }
+  body.ready #intro .load { opacity: 0; }
+  @media (prefers-reduced-motion: reduce) { #enter::after { animation: none; } .bar, .badge, .panel { transition: none; animation: none; } }
+
+  /* the centred bar and the bottom-left badge would meet below ~1360 px: lift the badge to the top-left */
+  @media (max-width: 1360px) { .badge { bottom: auto; top: calc(16px + var(--sat)); } body.ui-off .badge { transform: translateY(-8px); } }
+  /* phones & small windows */
+  @media (max-width: 760px) {
+    .seg .l { display: none; } .seg .s { display: inline; }
+    .seg button { padding: 0 10px; font-size: 12px; }
+    .btn.rec span { display: none; } .btn.rec { width: 38px; padding: 0; }
+    .bar { gap: 2px; padding: 4px; }
+    .btn.icon { width: 36px; }
+  }
+  @media (max-width: 760px) and (orientation: portrait) {
+    .badge { bottom: auto; top: calc(14px + var(--sat)); left: 50%; transform: translateX(-50%); font-size: 10px; letter-spacing: 0.2em; padding: 7px 12px; }
+    body.ui-off .badge { transform: translate(-50%, -8px); }
+    .hint, .toast { top: calc(56px + var(--sat)); }
+    .toast { top: calc(96px + var(--sat)); }
+    .panel { left: 10px; right: 10px; top: auto; bottom: calc(76px + var(--sab)); width: auto; max-height: 62dvh; border-radius: 22px; }
+  }
+  @media (max-width: 430px) { .seg button { padding: 0 8px; } .btn.icon { width: 34px; } .bar > .btn.rec { display: none; } }
+  @media (max-height: 460px) and (orientation: landscape) {
+    .badge { bottom: auto; top: calc(12px + var(--sat)); font-size: 10px; padding: 6px 12px; }
+    .bar { bottom: calc(10px + var(--sab)); }
+    .panel { max-height: calc(100dvh - 80px); }
+    #intro p { margin-bottom: 16px; } #enter { width: 68px; height: 68px; }
+  }
 </style>
 </head>
 <body>
-<canvas id="c"></canvas>
+<canvas id="c" tabindex="0" aria-label="Interactive 3D scene: a pelican riding a bicycle"></canvas>
+<video class="src" id="cineL" muted playsinline loop preload="none" disableremoteplayback aria-hidden="true"></video>
+<video class="src" id="cineP" muted playsinline loop preload="none" disableremoteplayback aria-hidden="true"></video>
 <div id="ui"></div>
-<div id="loading"><div><div class="t">A PELICAN RIDING A BICYCLE</div><div class="m" id="loading-msg">Loading…</div></div></div>
+<div id="intro" role="dialog" aria-labelledby="ititle">
+  <div class="in">
+    <h1 id="ititle">A Pelican Riding a Bicycle</h1>
+    <p>A morning bread run through a sunlit Mediterranean village — a real-time 3D short. Tap to step in.</p>
+    <button id="enter" aria-label="Enter fullscreen and play with sound"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M8 5.5v13a1 1 0 0 0 1.5.86l10.2-6.5a1 1 0 0 0 0-1.72L9.5 4.64A1 1 0 0 0 8 5.5z"/></svg></button>
+    <div class="sub" id="loading-msg">Preparing the scene…</div>
+    <div class="load"><div id="lbar"></div></div>
+  </div>
+</div>
 <script>/*__BUNDLE__*/</script>
 </body>
 </html>

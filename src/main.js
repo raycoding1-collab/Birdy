@@ -13,6 +13,7 @@ import { LOOP, TAU, mod, reseed, loopNoise, smoothstep, lerp } from './util.js';
 import { createUI } from './ui.js';
 import { Soundscape } from './audio.js';
 import { Recorder } from './recorder.js';
+import { Cinema } from './cinema.js';
 
 installChunks();
 const params = new URLSearchParams(location.search);
@@ -36,33 +37,36 @@ const camera = new THREE.PerspectiveCamera(20, 16 / 9, 0.12, 700);
 camera.filmGauge = 36;
 const post = new Post(renderer, { msaa: params.has('msaa') ? +params.get('msaa') : 4 });
 
-const status = (msg) => { const el = document.getElementById('loading-msg'); if (el) el.textContent = msg; };
+const status = (msg, p = null) => {
+  const el = document.getElementById('loading-msg'); if (el) el.textContent = msg;
+  const b = document.getElementById('lbar'); if (b && p !== null) b.style.transform = `scaleX(${Math.max(0, Math.min(1, p))})`;
+};
 
 let world = null;
 const loadTimes = {}; let _lt = performance.now();
 const mark = (k) => { const n = performance.now(); loadTimes[k] = Math.round(n - _lt); _lt = n; };
 window.__loadTimes = loadTimes;
 async function build() {
-  status('Weaving procedural textures…');
   await new Promise((r) => setTimeout(r, 30));
   mark('boot');
-  const T = await makeAllTextures((p) => status(`Weaving procedural textures… ${Math.round(p * 100)}%`));
+  status('Weaving procedural textures…', 0.02);
+  const T = await makeAllTextures((p) => status(`Weaving procedural textures… ${Math.round(p * 100)}%`, p * 0.72));
   mark(T.cached ? 'textures(cached)' : 'textures');
-  status('Lighting the morning street…');
+  status('Lighting the morning street…', 0.76);
   await new Promise((r) => setTimeout(r, 10));
   scene.environment = makeEnvironment(renderer); mark('environment');
   scene.environmentIntensity = 0.42;
   scene.add(makeSky(false));
   const lights = makeLights(scene);
-  status('Laying cobblestones & building storefronts…');
+  status('Laying cobblestones & building storefronts…', 0.8);
   await new Promise((r) => setTimeout(r, 10));
   const street = buildStreet(T, scene); mark('street');
-  status('Polishing the cherry-red cruiser…');
+  status('Polishing the cherry-red cruiser…', 0.86);
   await new Promise((r) => setTimeout(r, 10));
   const bike = buildBicycle(T); mark('bicycle');
   bike.root.rotation.y = Math.PI; // ride right -> left
   scene.add(bike.root);
-  status('Preening the pelican…');
+  status('Preening the pelican…', 0.9);
   await new Promise((r) => setTimeout(r, 10));
   const pelican = buildPelican(T); mark('pelican');
   bike.lean.add(pelican.group);
@@ -87,6 +91,14 @@ const view = { preset: 'side', custom: null, focusPoint: W(0, 1.1, 0) };
 let controls = null;
 const breath = (t, s, a = 1) => loopNoise(t, s, 1, 3) * a;
 const REF_ASPECT = 16 / 9;
+// eased camera moves between presets (interactive only; renderAt stays deterministic)
+const trans = { active: false, t0: 0, dur: 1150, pos: new THREE.Vector3(), quat: new THREE.Quaternion(), focal: 50, fstop: 2, focus: 10 };
+function beginTransition() {
+  if (CAPTURE || !world) return;
+  trans.active = true; trans.t0 = performance.now();
+  trans.pos.copy(camera.position); trans.quat.copy(camera.quaternion);
+  trans.focal = camera.getFocalLength(); trans.fstop = post.params.fstop; trans.focus = post.params.focus;
+}
 const PORTRAIT = { side: { cover: 0.6, dy: 0.85, dx: 0.28 }, hero: { cover: 0.66, dy: 0.32, dx: 0.0 }, close: { cover: 0.72, dy: 0.06, dx: 0.0 } };
 const _dv = new THREE.Vector3();
 function applyCamera(t) {
@@ -133,10 +145,18 @@ function applyCamera(t) {
     if (!view.custom && view.preset === 'side') camera.rotateZ(0.0015 * Math.sin(k * 2 * t + 0.7));
   }
   camera.setFocalLength(p.focal || 50);
-  camera.updateMatrixWorld();
   post.params.focus = camera.position.distanceTo(focusP);
   post.params.fstop = p.fstop || 2.0;
-  post.params.focal = (p.focal || 50) / 1000;
+  if (trans.active && !view.custom && view.preset !== 'orbit') {
+    const x = Math.min(1, (performance.now() - trans.t0) / trans.dur), k = x * x * x * (x * (x * 6 - 15) + 10);
+    camera.position.lerpVectors(trans.pos, camera.position, k);
+    camera.quaternion.slerpQuaternions(trans.quat, camera.quaternion.clone(), k);
+    camera.setFocalLength(lerp(trans.focal, p.focal || 50, k));
+    post.params.focus = lerp(trans.focus, post.params.focus, k); post.params.fstop = lerp(trans.fstop, post.params.fstop, k);
+    if (x >= 1) trans.active = false;
+  } else if (view.preset === 'orbit') trans.active = false;
+  camera.updateMatrixWorld();
+  post.params.focal = camera.getFocalLength() / 1000;
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -179,33 +199,52 @@ function renderFrame(t, { subframes = 1, shutter = 0.5 } = {}) {
 function resize(w, h, dpr) {
   renderer.setPixelRatio(dpr);
   renderer.setSize(w, h, false);
-  canvas.style.width = '100%'; canvas.style.height = '100%';
   camera.aspect = w / h; camera.updateProjectionMatrix();
   post.setSize(Math.round(w * dpr), Math.round(h * dpr));
+  dirty = true;
+}
+// Resolution policy — never below the master render's density (1920 px on the long side) and never below the
+// previous 1.75× cap, up to the screen's native pixels. Quality is never traded for speed: slow devices get the
+// exact-quality cinema loop instead (see governor).
+function targetDPR() {
+  if (CAPTURE) return 1;
+  const native = window.devicePixelRatio || 1;
+  const long = Math.max(window.innerWidth, window.innerHeight);
+  return Math.min(native, Math.max(1.75, 1920 / Math.max(1, long)));
 }
 function autoResize() {
   if (recording) return;
-  const dpr = CAPTURE ? 1 : Math.min(window.devicePixelRatio || 1, 1.75);
-  resize(window.innerWidth, window.innerHeight, dpr);
+  resize(window.innerWidth, window.innerHeight, targetDPR());
 }
 
 // ------------------------------------------------------------------------------------------------
-let playing = !CAPTURE, recording = false, lastNow = null, ui = null;
+let playing = !CAPTURE, recording = false, ui = null, dirty = true;
+let anchorNow = 0, anchorT = 0;
+const anchor = (now) => { anchorNow = now; anchorT = curTime; };
 const audio = new Soundscape();
 const recorder = new Recorder();
+const cinema = CAPTURE ? null : new Cinema(renderer);
+const cine = { on: false, starting: false };
+// rendering mode: auto (governor), live, cinema — remembered per viewer, overridable with #live / #cinema
+let mode = 'auto';
+try { mode = localStorage.getItem('pelican-mode') || 'auto'; } catch (e) { /* storage unavailable */ }
+if (location.hash === '#live' || location.hash === '#cinema') mode = location.hash.slice(1);
+const gov = { samples: [], weak: false, decided: false, skip: 24, fps: 0 };
 
 function setPreset(name) {
+  if (name !== view.preset && name !== 'orbit') beginTransition();
   if (name === 'orbit') {
     controls.enabled = true;
     controls.target.set(0.05, 1.05, 0);
   } else controls.enabled = !playing;
   view.preset = name; view.custom = null;
   if (ui) ui.setPreset(name);
+  dirty = true;
 }
 function setPlaying(p) {
   playing = p;
   if (!p) {
-    // pause -> free orbit unlocked from current viewpoint
+    // pause -> free orbit unlocked from the current viewpoint
     controls.target.set(0.0, 1.05, 0.0);
     view.prevPreset = view.preset === 'orbit' ? (view.prevPreset || 'side') : view.preset;
     view.preset = 'orbit';
@@ -213,60 +252,220 @@ function setPlaying(p) {
     controls.update();
     if (ui) ui.setPreset('orbit');
     audio.pause();
+    keepAwake(false);
   } else {
     if (view.prevPreset && view.preset === 'orbit' && !view.userOrbit) setPreset(view.prevPreset);
+    anchor(performance.now());
     audio.resume(curTime);
+    keepAwake(true);
   }
   if (ui) ui.setPlaying(p);
+  dirty = true;
+}
+function setMode(m) {
+  mode = m;
+  try { localStorage.setItem('pelican-mode', m); } catch (e) { /* */ }
+  if (m === 'cinema' && cinema && !cinema.available(camera.aspect)) ui && ui.toast(cinemaAvailableSomewhere() ? 'Cinema loop is still loading…' : 'Cinema loop isn’t bundled with this copy — staying live');
+  updateStatus(true);
+}
+const cinemaAvailableSomewhere = () => cinema && !(cinema.failed.landscape && cinema.failed.portrait);
+function cinemaWanted() {
+  if (!cinema || !playing || recording || view.custom || view.preset !== 'side' || trans.active) return false;
+  if (mode === 'live') return false;
+  if (mode === 'cinema') return true;
+  return gov.weak;
+}
+let lastStatus = 0;
+function updateStatus(force = false) {
+  if (!ui) return;
+  const now = performance.now();
+  if (!force && now - lastStatus < 900) return;
+  lastStatus = now;
+  let s;
+  if (cine.on) {
+    const v = cinema.v[cinema.cur];
+    s = `Cinema · pre-rendered 60 fps · ${v.videoWidth}×${v.videoHeight}${mode === 'auto' ? ' · chosen automatically for this device' : ''}`;
+  } else {
+    const fps = gov.fps ? Math.round(gov.fps) : '—';
+    s = `Live · ${fps} fps · ${post.w}×${post.h}${mode === 'auto' && gov.decided ? (gov.weak ? ' · cinema loop takes over in Side Track' : ' · this device holds full quality live') : ''}`;
+  }
+  ui.setMode(mode, s);
 }
 
+// time-locked clock: the animation follows wall time (smooth at 60/90/120 Hz, no drift after hitches)
+let lastFrameNow = 0, wasHidden = false;
 function loop(now) {
   requestAnimationFrame(loop);
   if (!world || recording || CAPTURE) return;
-  if (lastNow === null) lastNow = now;
-  const dt = Math.min(0.1, (now - lastNow) / 1000); lastNow = now;
-  if (playing) curTime = mod(curTime + dt, LOOP);
-  if (controls && controls.enabled) controls.update();
+  if (document.hidden) { wasHidden = true; return; }
+  if (wasHidden) { wasHidden = false; anchor(now); dirty = true; }
+  const frameDt = lastFrameNow ? now - lastFrameNow : 16.7; lastFrameNow = now;
+
+  // ---- cinema (exact pre-rendered frames) when wanted and available
+  const wantCine = cinemaWanted() && cinema.available(camera.aspect);
+  if (cine.on && (!wantCine || cinema.orientationFor(camera.aspect) !== cinema.cur)) {
+    const t = cinema.stop(); cine.on = false;
+    if (t !== null) { curTime = mod(t, LOOP); anchor(now); }
+    dirty = true;
+  }
+  if (wantCine && !cine.on && !cine.starting) {
+    cine.starting = true;
+    cinema.start(curTime, camera.aspect).then((ok) => { cine.starting = false; cine.on = ok && cinemaWanted(); if (!cine.on) cinema.stop(); updateStatus(true); });
+  }
+  if (cine.on) {
+    curTime = cinema.time(); anchor(now);
+    cinema.draw(post.w, post.h);
+    if (ui) ui.setTime(curTime);
+    audio.sync(curTime, playing);
+    updateStatus();
+    return;
+  }
+
+  // ---- live rendering
+  if (playing) curTime = mod(anchorT + (now - anchorNow) / 1000, LOOP);
+  const moved = controls && controls.enabled ? controls.update() : false;
+  if (!playing && !moved && !dirty) return;          // paused & idle: nothing to redraw (saves battery)
   renderFrame(curTime);
+  dirty = false;
+  // governor: measure sustained live frame time in the default shot (after warm-up)
+  if (playing && view.preset === 'side' && !view.custom) {
+    gov.fps = gov.fps ? gov.fps * 0.92 + (1000 / Math.max(1, frameDt)) * 0.08 : 60;
+    if (!gov.decided) {
+      if (gov.skip > 0) gov.skip--;
+      else {
+        gov.samples.push(frameDt);
+        if (gov.samples.length >= 90) {
+          const sorted = [...gov.samples].sort((x, y) => x - y);
+          const median = sorted[sorted.length >> 1];
+          gov.weak = median > 21; gov.decided = true;
+          if (gov.weak && mode === 'auto' && ui && cinemaAvailableSomewhere()) ui.toast('Playing the exact-quality cinema loop for smooth 60 fps on this device');
+          updateStatus(true);
+        }
+      }
+    }
+  }
   if (ui) ui.setTime(curTime);
   audio.sync(curTime, playing);
+  updateStatus();
+}
+
+// ---- fullscreen, everywhere: Fullscreen API (desktop, Android, iPad) -> native video fullscreen (iPhone) -> immersive view
+const fsEl = () => document.fullscreenElement || document.webkitFullscreenElement;
+async function enterFullscreen() {
+  const el = document.documentElement;
+  try {
+    if (el.requestFullscreen) { await el.requestFullscreen({ navigationUI: 'hide' }); return true; }
+    if (el.webkitRequestFullscreen) { el.webkitRequestFullscreen(); return true; }
+  } catch (e) { /* refused (sandbox / policy) */ }
+  return false;
+}
+async function toggleFullscreen() {
+  if (fsEl()) { try { await (document.exitFullscreen ? document.exitFullscreen() : document.webkitExitFullscreen()); } catch (e) { /* */ } return; }
+  const ok = await enterFullscreen();
+  if (!ok) {
+    if (cinema && cinema.available(camera.aspect) && !document.documentElement.requestFullscreen && cinema.nativeFullscreen(camera.aspect)) return;
+    document.body.classList.toggle('immersive');
+    if (ui) { ui.hide(); ui.toast(document.body.classList.contains('immersive') ? 'Immersive view — tap the scene for controls' : 'Controls restored'); }
+  }
+}
+['fullscreenchange', 'webkitfullscreenchange'].forEach((ev) => document.addEventListener(ev, () => { if (ui) ui.setFullscreen(!!fsEl()); setTimeout(autoResize, 60); }));
+
+// keep the screen awake while the film plays
+let wake = null;
+async function keepAwake(on) {
+  try {
+    if (on && !wake && 'wakeLock' in navigator && document.visibilityState === 'visible') { wake = await navigator.wakeLock.request('screen'); wake.addEventListener('release', () => { wake = null; }); }
+    else if (!on && wake) { await wake.release(); wake = null; }
+  } catch (e) { /* not permitted here */ }
+}
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) { audio.pause(); keepAwake(false); }
+  else if (playing && entered) { audio.resume(curTime); keepAwake(true); }
+});
+
+// ---- intro: the scene runs behind the title card; one tap enters fullscreen with sound
+let entered = false;
+function enter() {
+  if (entered) return;
+  entered = true;
+  enterFullscreen();                         // must run inside the gesture
+  audio.unlock(curTime);
+  const intro = document.getElementById('intro');
+  if (world) {
+    intro.classList.add('gone'); document.body.classList.remove('intro');
+    setTimeout(() => intro.remove(), 900);
+    if (!playing) setPlaying(true);
+    keepAwake(true);
+    if (ui) ui.show();
+  } else document.getElementById('loading-msg').textContent = 'Almost there…';
 }
 
 async function start() {
+  document.body.classList.add('intro');
+  const intro = document.getElementById('intro');
+  if (intro && !CAPTURE) intro.addEventListener('click', enter);
   await build();
   controls = new OrbitControls(camera, canvas);
   controls.enableDamping = true; controls.dampingFactor = 0.07; controls.enabled = false;
   controls.minDistance = 1.2; controls.maxDistance = 40; controls.maxPolarAngle = Math.PI * 0.495;
   controls.target.set(0, 1.05, 0);
   controls.addEventListener('start', () => { if (view.preset === 'orbit') view.userOrbit = true; });
+  controls.addEventListener('change', () => { dirty = true; });
   autoResize();
   window.addEventListener('resize', autoResize);
-  // warm-up compile
+  if (window.visualViewport) window.visualViewport.addEventListener('resize', autoResize);
+  // pre-compile every shader in parallel (KHR_parallel_shader_compile) so nothing hitches later
+  status('Compiling shaders…', 0.94);
+  try { updateWorld(0); applyCamera(0); await renderer.compileAsync(scene, camera); } catch (e) { /* fall back to compile-on-render */ }
+  mark('compile');
   renderFrame(0);
+  mark('first-frame');
   if (!CAPTURE) {
     ui = createUI({
-      onPlay: () => { audio.unlock(); setPlaying(!playing); },
-      onPreset: (n) => { audio.unlock(); view.userOrbit = n === 'orbit'; if (n !== 'orbit' && !playing) setPlaying(true); setPreset(n); },
+      onPlay: () => { audio.unlock(curTime); setPlaying(!playing); },
+      onPreset: (n) => { audio.unlock(curTime); view.userOrbit = n === 'orbit'; if (n !== 'orbit' && !playing) setPlaying(true); setPreset(n); },
       onRecord: () => recordVideo(),
-      onMute: () => { audio.unlock(); const m = audio.toggleMute(); ui.setMuted(m); },
-      onInteract: () => audio.unlock(curTime),
+      onMute: () => { audio.unlock(curTime); const m = audio.toggleMute(); ui.setMuted(m); },
+      onFullscreen: () => toggleFullscreen(),
+      onMode: (m) => setMode(m),
+      onInteract: () => { if (entered) audio.unlock(curTime); },
     });
-    ui.setPlaying(playing); ui.setPreset(view.preset);
-    document.getElementById('loading').classList.add('hidden');
+    ui.setPlaying(playing); ui.setPreset(view.preset); ui.setFullscreen(!!fsEl()); updateStatus(true);
+    // recording needs a way to hand over the file: plain downloads, or the hosting page's downloads capability
+    ui.setRecordVisible(window.self === window.top);
+    if (window.self !== window.top && window.claude && window.claude.use) {
+      Promise.race([window.claude.use('downloads'), new Promise((r) => setTimeout(() => r(null), 12000))]).then((d) => { downloads = d; ui.setRecordVisible(!!d); }).catch(() => {});
+    }
+    cinema.preload();
+    document.body.classList.add('ready');
+    status('Ready — tap to enter', 1);
+    document.getElementById('enter').setAttribute('aria-label', 'Enter fullscreen and play with sound');
+    if (entered) { entered = false; enter(); }
   } else {
     document.body.classList.add('capture');
-    document.getElementById('loading').remove();
+    document.getElementById('intro').remove();
   }
+  anchor(performance.now());
   window.__ready = true;
   requestAnimationFrame(loop);
 }
 
 // ------------------------------------------------------------------------------------------------
 // Frame-locked recorder (WebCodecs H.264 -> MP4), 720 frames @ 1920x1080, fixed 1/60 s steps
+let downloads = null;
+async function saveBlob(blob, filename) {
+  if (downloads) { try { await downloads.save({ filename, data: blob }); return true; } catch (e) { console.warn('save declined', e); return false; } }
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a'); a.href = url; a.download = filename;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+  return true;
+}
 async function recordVideo(testFrames = 0) {
   if (recording) return null;
+  if (cine.on) { const t = cinema.stop(); cine.on = false; if (t !== null) curTime = mod(t, LOOP); }
   recording = true;
-  const wasPlaying = playing, keepView = { preset: view.preset === 'orbit' ? 'side' : view.preset };
+  const wasPlaying = playing;
   const prevPreset = view.preset;
   if (view.preset === 'orbit') { view.preset = 'side'; }
   ui.recordingStart();
@@ -280,18 +479,15 @@ async function recordVideo(testFrames = 0) {
       onProgress: (p, label) => ui.recordingProgress(p, label),
     });
     if (testFrames) { window.__lastRecording = blob; }
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a'); a.href = url; a.download = 'pelican_bicycle_60fps.' + (blob.type.includes('webm') ? 'webm' : 'mp4');
-    document.body.appendChild(a); a.click(); a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 60000);
-    ui.recordingDone(true);
+    const ok = await saveBlob(blob, 'pelican_bicycle_60fps.' + (blob.type.includes('webm') ? 'webm' : 'mp4'));
+    ui.recordingDone(ok, ok ? '' : 'saving was declined');
   } catch (e) {
     console.error(e); ui.recordingDone(false, String(e.message || e));
   }
-  view.preset = prevPreset; void keepView;
+  view.preset = prevPreset;
   recording = false;
   autoResize();
-  lastNow = null;
+  anchor(performance.now());
   if (!wasPlaying) setPlaying(false);
 }
 
@@ -339,5 +535,6 @@ window.__profile = (t = 1.25) => {
   return res;
 };
 window.__debug = () => ({ world, camera, post, scene, renderer, view });
+window.__cine = () => ({ on: cine.on, cur: cinema && cinema.cur, t: cinema && cinema.time(), ready: cinema && cinema.ready, failed: cinema && cinema.failed, mode, curTime });
 
 start().catch((e) => { console.error(e); status('Error: ' + e.message); window.__error = String(e.stack || e); });
