@@ -99,7 +99,7 @@ function applyCamera(t) {
   } else if (view.preset === 'close') {
     const bx = 0.015 * Math.sin(k * t + 0.5), by = 0.008 * Math.sin(2 * k * t + 0.3);
     pos = W(-2.3 + bx, 1.6 + by, 2.5);
-    tgt = W(-0.14, 1.4 + by * 0.4, 0.0);
+    tgt = W(-0.14, 1.44 + by * 0.4, 0.0);
     focusP = W(-0.16, 1.62, -0.06);
   } else {
     // orbit: controls own the camera

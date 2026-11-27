@@ -376,11 +376,11 @@ export function buildBicycle(T) {
   const tmpM = new THREE.Matrix4(), tmpQ = new THREE.Quaternion(), tmpV = new THREE.Vector3();
   function update(t, opts = {}) {
     const dist = SPEED * t;
-    const wheelAngle = -dist / WHEEL_R; // no-slip
+    const wheelAngle = -mod(dist / WHEEL_R, TAU); // no-slip (wrapped: exact at the loop)
     rearW.userData.spin.rotation.z = wheelAngle;
     frontW.userData.spin.rotation.z = wheelAngle;
     const revs = crankRevs(t);
-    const ca = -revs * TAU + crankOffset; // clockwise when viewed from +Z
+    const ca = -mod(revs, 1) * TAU + crankOffset; // clockwise when viewed from +Z (wrapped)
     crank.rotation.z = ca;
     // chain travel follows the crank (integer links per revolution)
     const travel = -ca * chainCfg.r1;

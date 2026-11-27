@@ -313,7 +313,7 @@ void main() {
     const p = this.params, g = this.mats.grade;
     g.uniforms.tAccum.value = this.rtAccum.texture;
     g.uniforms.uExposure.value = p.exposure; g.uniforms.uVignette.value = p.vignette; g.uniforms.uGrain.value = p.grain;
-    g.uniforms.uFrame.value = p.frame % 997; g.uniforms.uSat.value = p.sat; g.uniforms.uWarm.value = p.warm;
+    g.uniforms.uFrame.value = ((p.frame % 720) + 720) % 720; g.uniforms.uSat.value = p.sat; g.uniforms.uWarm.value = p.warm; // grain seed is loop-periodic
     g.uniforms.uRes.value.set(this.w, this.h);
     this.run(g, target);
   }

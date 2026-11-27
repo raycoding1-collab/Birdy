@@ -250,15 +250,17 @@ export function buildPelican(T) {
   {
     const nR = 80, nA = 40;
     const L = new Loft(nR, nA, { capStart: true, capEnd: true, colors: true });
-    const x0 = -0.085; // starts back under the head (throat)
+    const x0 = -0.06; // starts back inside the head/throat
     for (let i = 0; i < nR; i++) {
       const s = i / (nR - 1);
       const x = lerp(x0, billLen * 0.97, s);
       const sb = saturate(x / billLen);
-      const w = lerp(0.045, 0.02, smoothstep(0.1, 1.0, sb)) * (1 - smoothstep(0.93, 1.0, s) * 0.7) * (x < 0 ? lerp(0.95, 1, saturate((x - x0) / -x0)) : 1);
+      const tuck = smoothstep(x0, 0.03, x); // 0 deep in the throat -> 1 at the gape
+      const w = lerp(0.045, 0.02, smoothstep(0.1, 1.0, sb)) * (1 - smoothstep(0.93, 1.0, s) * 0.7) * lerp(0.55, 1, tuck);
       // pouch depth: deepest ~30% along the bill, sagging membrane
-      const depth = 0.014 + 0.07 * Math.sin(Math.PI * Math.pow(saturate((x - x0) / (billLen * 0.97 - x0)), 0.75)) * (1 - smoothstep(0.75, 1.0, s));
-      const yc = -0.011 - 0.003 * sb;
+      const depthRaw = 0.014 + 0.07 * Math.sin(Math.PI * Math.pow(saturate((x - x0) / (billLen * 0.97 - x0)), 0.75)) * (1 - smoothstep(0.75, 1.0, s));
+      const depth = depthRaw * lerp(0.35, 1, tuck);
+      const yc = -0.011 - 0.003 * sb + (1 - tuck) * 0.012;
       for (let j = 0; j < nA; j++) {
         const a = (j / nA) * TAU, ca = Math.cos(a), sa = Math.sin(a);
         const z = w * ca * (sa < 0 ? 1 - 0.25 * Math.pow(-sa, 2) : 1);
@@ -459,13 +461,13 @@ export function buildPelican(T) {
 // Wing: shoulder (torso) -> elbow -> wrist (on the handlebar grip). Leading-edge covert loft rebuilt
 // every frame; feathers rigidly bound to humerus / forearm / hand frames.
 // ---------------------------------------------------------------------------------------------
-const armThick = (u) => lerp(0.04, 0.021, smoothstep(0, 1, u));
+const armThick = (u) => lerp(0.046, 0.023, smoothstep(0, 1, u));
 function buildWing(M, side) {
   const group = new THREE.Group();
   const S0 = side < 0 ? PEL.shoulderL : PEL.shoulderR;
   const L1 = PEL.humerus, L2 = PEL.forearm;
   const pole = V(-0.55, 0.32, 0.78 * side).normalize();
-  const arm = new Loft(40, 20, { capStart: true, capEnd: true, uRepeat: 3, vRepeat: 3, colors: true });
+  const arm = new Loft(40, 20, { capStart: true, capEnd: true, uRepeat: 1.3, vRepeat: 1, colors: true });
   for (let i = 0; i < 40; i++) for (let j = 0; j < 20; j++) { const a = (j / 20) * TAU; const k = 0.93 + 0.05 * Math.sin(a); arm.setColor(i, j, 0.96 * k, 0.955 * k, 0.94 * k); }
   const armMesh = new THREE.Mesh(arm.geometry, M.featherBody); armMesh.castShadow = true; armMesh.receiveShadow = true; armMesh.frustumCulled = false;
   group.add(armMesh);
@@ -547,19 +549,9 @@ function buildWing(M, side) {
     const tan = armCurve.getTangentAt(u);
     const dir = hangDir(u, 0.7).addScaledVector(tan, -0.35).normalize();
     const nrm = out.clone().addScaledVector(V(0, 0.35, 0), 1).normalize();
-    const g = colourFeather(featherGeo(row.len * (0.92 + rr() * 0.16), row.w, { bend: 1.6, cup: 0.35, asym: 0.1, tip: 0.28 }), [0.96, 0.95, 0.93], null, 0.8, 0.72);
+    const g = colourFeather(featherGeo(row.len * (0.92 + rr() * 0.16), row.w, { bend: 1.9, cup: 0.42, asym: 0.1, tip: 0.42 }), [0.96, 0.95, 0.93], null, 0.8, 0.72);
     root.addScaledVector(out, offAt(u) + row.off + k * 0.0004).addScaledVector(V(0, -1, 0), row.drop);
     addFeather(boneAt(u), g, root, dir, nrm);
-  }
-  // marginal coverts: small feathers along the leading edge, tips pointing back along the arm (scalloped silhouette)
-  for (let row = 0; row < 2; row++) for (let k = 0; k < 16; k++) {
-    const u = 0.03 + ((k + row * 0.5) / 16) * 0.88;
-    const root = armCurve.getPointAt(u), tan = armCurve.getTangentAt(u);
-    const dir = tan.clone().multiplyScalar(-0.8).add(V(0, -0.55 - row * 0.3, 0)).add(out.clone().multiplyScalar(0.1)).normalize();
-    const L = (0.058 + rr() * 0.014) * (1 - 0.3 * u), Wd = (0.036 + rr() * 0.006) * (1 - 0.3 * u);
-    const g = colourFeather(featherGeo(L, Wd, { bend: 1.8, cup: 0.38, tip: 0.24, twist: (rr() - 0.5) * 0.3 }), [0.97, 0.965, 0.95], null, 0.8, 0.82);
-    root.addScaledVector(out, armThick(u) * (0.7 - row * 0.15) + 0.003).add(V(0, armThick(u) * (0.85 - row * 0.5), 0));
-    addFeather(boneAt(u), g, root, dir, out.clone().add(V(0, 0.8 - row * 0.4, 0)).normalize());
   }
   // scapulars (shoulder cape feathers lying over the humerus toward the back)
   for (let k = 0; k < 7; k++) {
@@ -611,10 +603,10 @@ function buildWing(M, side) {
       const h = new THREE.Vector3().crossVectors(b, tmpTan).normalize();               // in-plane
       const endK = Math.min(1, Math.sqrt(Math.min(u, 1 - u) / 0.04) + 0.15);
       const thick = armThick(u) * endK;
-      const chord = lerp(0.062, 0.03, u) * endK;
+      const chord = lerp(0.054, 0.028, u) * endK;
       for (let j = 0; j < 20; j++) {
         const a = (j / 20) * TAU, sa = Math.sin(a);
-        const x = Math.cos(a) * thick, y = sa * chord * (sa < 0 ? 1.0 : 0.7) - chord * 0.1;
+        const x = Math.cos(a) * thick, y = sa * chord - chord * 0.05;
         arm.setRing(i, j, p.x + b.x * x + h.x * y, p.y + b.y * x + h.y * y, p.z + b.z * x + h.z * y);
       }
     }
