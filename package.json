@@ -1,0 +1,16 @@
+{
+  "name": "pelican-riding-a-bicycle",
+  "version": "1.0.0",
+  "private": true,
+  "description": "A Pelican Riding a Bicycle — self-contained real-time Three.js short with frame-locked 60fps export",
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs",
+    "verify": "node verify.mjs",
+    "render": "node render_video.mjs"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.0",
+    "three": "0.187.0"
+  }
+}
