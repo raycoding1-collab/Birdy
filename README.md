@@ -8,6 +8,11 @@ seeded PRNG.
 
 ## The website
 
+**Live link:** https://is.gd/pelicanride → https://raycoding1-collab.github.io/Birdy/ (GitHub Pages: Settings →
+Pages → Deploy from a branch → this branch, `/ (root)`). `.nojekyll` makes Pages serve the files as they are, and
+the page and its loops come from one origin. Raw-GitHub mirrors (githack) now put a click-through notice in front
+of HTML pages, so they aren't used.
+
 * **One tap to step in.** The scene starts rendering behind a title card. The first tap or click enters
   fullscreen with sound. Where a browser has no element fullscreen (iPhone Safari), the page fills the screen
   edge to edge with all chrome hidden, and the fullscreen button can play the cinema loop in native video
@@ -16,6 +21,11 @@ seeded PRNG.
   fills the width, and the storefronts, shutters and window boxes fill the height. Ultra-wide monitors dolly
   out so the pelican is never cropped. The layout respects notches and safe areas, and the control bar becomes
   compact on phones.
+* **Never a black screen.** If the phone's GPU drops the WebGL context (memory pressure, often right after
+  fullscreen or rotation), the pre-rendered loop is shown as a plain video until the context comes back. If it
+  doesn't come back within 2.5 s, a fresh canvas and renderer take over. Resize and rotation bursts are
+  debounced. A stalled video, a cross-origin video, or a video that a decoder hands to WebGL as black frames
+  all fall back to live rendering. `blackscreen_test.mjs` checks every case on a phone viewport.
 * **Smooth everywhere, quality never reduced.**
   * The render resolution never drops below the master render's density (1920 px on the long side) or the
     earlier 1.75× cap, up to native.
