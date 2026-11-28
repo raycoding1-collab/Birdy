@@ -41,6 +41,8 @@ export function createUI(h) {
       </div>
       <p class="small" id="mstatus">Measuring…</p>
       <p class="small dim">Same image either way. <b>Live</b> renders every frame on your device. <b>Cinema</b> plays the identical frames pre-rendered offline (60 fps, 2-sample motion blur) and grades them on your screen — used automatically when a device can’t hold 60 fps live, so quality never drops.</p>
+      <button class="btn wide" id="inst2" hidden>Install as App</button>
+      <p class="small dim instnote" hidden>Adds Pelican to your home screen. It then opens straight into full screen — no address bar, no browser notice.</p>
       <button class="btn rec wide" id="rec2" aria-label="Record smooth 60 fps video">${ICON.rec}<span>Record Smooth 60fps Video</span></button>
       <p class="small dim recnote">Renders the 12-second loop frame by frame (720 frames, 1920×1080, 60 fps) and saves an MP4 — no dropped frames.</p>
       <h3>Controls</h3>
@@ -102,6 +104,7 @@ export function createUI(h) {
   $('rec').onclick = () => h.onRecord();
   $('rec2').onclick = () => { openPanel(false); h.onRecord(); };
   $('fs').onclick = () => h.onFullscreen();
+  $('inst2').onclick = () => { openPanel(false); h.onInstall(); };
   const openPanel = (open) => { panel.hidden = !open; document.body.classList.toggle('panel-open', open); if (open) { show(true); $('pclose').focus({ preventScroll: true }); } else { show(); $('info').focus({ preventScroll: true }); } };
   $('info').onclick = () => openPanel(panel.hidden);
   $('pclose').onclick = () => openPanel(false);
@@ -129,6 +132,7 @@ export function createUI(h) {
       $('mode').querySelectorAll('button').forEach((b) => { const on = b.dataset.m === m; b.classList.toggle('on', on); b.setAttribute('aria-checked', on); });
       if (status) $('mstatus').textContent = status;
     },
+    setInstallVisible(v) { $('inst2').hidden = !v; document.querySelector('.instnote').hidden = !v; },
     setRecordVisible(v) { $('rec').hidden = !v; $('rec2').hidden = !v; document.querySelector('.recnote').hidden = !v; },
     setTime(t) { $('tfill').style.transform = `scaleX(${t / 12})`; },
     toast(msg, ms = 2800) { const el = $('toast'); el.textContent = msg; el.classList.add('on'); clearTimeout(toastTimer); toastTimer = setTimeout(() => el.classList.remove('on'), ms); },

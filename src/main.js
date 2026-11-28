@@ -430,7 +430,12 @@ function showFallback(on) {
 
 // ---- fullscreen, everywhere: Fullscreen API (desktop, Android, iPad) -> native video fullscreen (iPhone) -> immersive view
 const fsEl = () => document.fullscreenElement || document.webkitFullscreenElement;
+// Installed app (display: fullscreen): the window already is full screen. Requesting element fullscreen there would only
+// bring back the browser's own "to exit full screen…" notice, so it is skipped.
+const appFullscreen = () => window.matchMedia && window.matchMedia('(display-mode: fullscreen)').matches;
+const isFullscreen = () => !!fsEl() || appFullscreen();
 async function enterFullscreen() {
+  if (appFullscreen()) return true;
   const el = document.documentElement;
   try {
     if (el.requestFullscreen) { await el.requestFullscreen({ navigationUI: 'hide' }); return true; }
@@ -439,6 +444,7 @@ async function enterFullscreen() {
   return false;
 }
 async function toggleFullscreen() {
+  if (appFullscreen() && !fsEl()) { if (ui) { ui.hide(); ui.toast('Already full screen — tap the scene for controls'); } return; }
   if (fsEl()) { try { await (document.exitFullscreen ? document.exitFullscreen() : document.webkitExitFullscreen()); } catch (e) { /* */ } return; }
   const ok = await enterFullscreen();
   if (!ok) {
@@ -447,7 +453,7 @@ async function toggleFullscreen() {
     if (ui) { ui.hide(); ui.toast(document.body.classList.contains('immersive') ? 'Immersive view — tap the scene for controls' : 'Controls restored'); }
   }
 }
-['fullscreenchange', 'webkitfullscreenchange'].forEach((ev) => document.addEventListener(ev, () => { if (ui) ui.setFullscreen(!!fsEl()); scheduleResize(); dirty = true; }));
+['fullscreenchange', 'webkitfullscreenchange'].forEach((ev) => document.addEventListener(ev, () => { if (ui) ui.setFullscreen(isFullscreen()); scheduleResize(); dirty = true; }));
 
 // keep the screen awake while the film plays
 let wake = null;
@@ -461,6 +467,25 @@ document.addEventListener('visibilitychange', () => {
   if (document.hidden) { audio.pause(); keepAwake(false); }
   else if (playing && entered) { audio.resume(curTime); keepAwake(true); }
 });
+
+// ---- install as an app (Android Chrome & co.): opens straight into full screen with no browser bars or notice
+let installPrompt = null;
+function setInstallVisible() {
+  const b = document.getElementById('install'), on = !!installPrompt && !appFullscreen();
+  if (b) b.hidden = !on;
+  if (ui) ui.setInstallVisible(on);
+}
+async function installApp() {
+  if (!installPrompt) return;
+  const p = installPrompt; installPrompt = null; setInstallVisible();
+  try { await p.prompt(); const c = await p.userChoice; if (c && c.outcome !== 'accepted') { installPrompt = p; setInstallVisible(); } } catch (e) { /* */ }
+}
+window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); installPrompt = e; setInstallVisible(); });
+window.addEventListener('appinstalled', () => { installPrompt = null; setInstallVisible(); if (ui) ui.toast('Installed — open Pelican from your home screen', 4500); });
+{
+  const b = document.getElementById('install');
+  if (b) b.addEventListener('click', (e) => { e.stopPropagation(); installApp(); });   // don't also "enter" (that would go fullscreen)
+}
 
 // ---- intro: the scene runs behind the title card; one tap enters fullscreen with sound
 let entered = false;
@@ -511,10 +536,13 @@ async function start() {
       onRecord: () => recordVideo(),
       onMute: () => { audio.unlock(curTime); const m = audio.toggleMute(); ui.setMuted(m); },
       onFullscreen: () => toggleFullscreen(),
+      onInstall: () => installApp(),
       onMode: (m) => setMode(m),
       onInteract: () => { if (entered) audio.unlock(curTime); },
     });
-    ui.setPlaying(playing); ui.setPreset(view.preset); ui.setFullscreen(!!fsEl()); updateStatus(true);
+    ui.setPlaying(playing); ui.setPreset(view.preset); ui.setFullscreen(isFullscreen()); updateStatus(true);
+    setInstallVisible();
+    if (appFullscreen()) document.getElementById('fs').hidden = true;   // the installed app is always full screen
     // recording needs a way to hand over the file: plain downloads, or the hosting page's downloads capability
     ui.setRecordVisible(window.self === window.top);
     if (window.self !== window.top && window.claude && window.claude.use) {

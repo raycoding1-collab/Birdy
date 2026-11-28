@@ -21,6 +21,11 @@ of HTML pages, so they aren't used.
   fills the width, and the storefronts, shutters and window boxes fill the height. Ultra-wide monitors dolly
   out so the pelican is never cropped. The layout respects notches and safe areas, and the control bar becomes
   compact on phones.
+* **Install as an app, with no browser notice.** Chrome shows its own "To exit full screen…" notice whenever a
+  page enters fullscreen, and no page can hide it. The site is an installable app (`manifest.webmanifest`,
+  `display: fullscreen`): use **Install as app** on the title card or in the ⓘ panel, or *Add to Home screen* in
+  the browser menu. The app opens straight into full screen with no address bar and no notice. Running as an
+  app, the page never requests fullscreen, so the notice can't appear.
 * **Never a black screen.** If the phone's GPU drops the WebGL context (memory pressure, often right after
   fullscreen or rotation), the pre-rendered loop is shown as a plain video until the context comes back. If it
   doesn't come back within 2.5 s, a fresh canvas and renderer take over. Resize and rotation bursts are

@@ -12,6 +12,9 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Pelican">
 <meta name="format-detection" content="telephone=no">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
 <style>
   /* VOICE: a quiet cinema lobby — the film is the page, chrome stays out of the way.
      IDEA: a projected short; the UI behaves like a theatre usher's torch, there when you need it.
@@ -119,6 +122,10 @@
   #intro .load { width: 180px; height: 2px; margin: 12px auto 0; background: rgba(255,255,255,0.1); border-radius: 2px; overflow: hidden; transition: opacity .5s ease; }
   #intro .load div { height: 100%; width: 100%; background: linear-gradient(90deg, #ffd9a0, #ffb36b); transform-origin: left; transform: scaleX(0); transition: transform .3s ease; }
   body.ready #intro .load { opacity: 0; }
+  #intro .install { appearance: none; margin-top: 14px; padding: 8px 15px; border-radius: 999px; border: 1px solid var(--line); background: rgba(255,248,235,0.08);
+    color: var(--ink); font: inherit; font-size: 12.5px; letter-spacing: 0.01em; cursor: pointer; }
+  #intro .install:hover { background: rgba(255,248,235,0.16); }
+  #intro .install[hidden] { display: none; }
   @media (prefers-reduced-motion: reduce) { #enter::after { animation: none; } .bar, .badge, .panel { transition: none; animation: none; } }
 
   /* the centred bar and the bottom-left badge would meet below ~1360 px: lift the badge to the top-left */
@@ -158,6 +165,7 @@
     <p>A morning bread run through a sunlit Mediterranean village — a real-time 3D short. Tap to step in.</p>
     <button id="enter" aria-label="Enter fullscreen and play with sound"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M8 5.5v13a1 1 0 0 0 1.5.86l10.2-6.5a1 1 0 0 0 0-1.72L9.5 4.64A1 1 0 0 0 8 5.5z"/></svg></button>
     <div class="sub" id="loading-msg">Preparing the scene…</div>
+    <button class="install" id="install" hidden>Install as app · full screen, no browser bars</button>
     <div class="load"><div id="lbar"></div></div>
   </div>
 </div>

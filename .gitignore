@@ -7,3 +7,4 @@ render.log
 /pelican_bicycle_60fps.mp4
 frames_*/
 *.log
+!icons/*.png
