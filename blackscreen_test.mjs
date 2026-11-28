@@ -15,12 +15,16 @@ const server = createServer((req, res) => {
   let st; try { st = statSync(f); } catch (e) { res.writeHead(404); res.end(); return; }
   const type = p.endsWith('.html') ? 'text/html' : p.endsWith('.mp4') ? 'video/mp4' : 'application/octet-stream';
   const range = req.headers.range;
+  if (process.env.XORIGIN && p.endsWith('.mp4') && !req.headers.host.startsWith('127.')) { res.writeHead(301, { location: `http://127.0.0.1:${port}${p}` }); res.end(); return; }
+  const xo = process.env.XORIGIN && p.endsWith('.mp4');   // mimic raw.githubusercontent.com: other origin, octet-stream, nosniff, ACAO *
+  const hdr = xo ? { 'access-control-allow-origin': '*', 'x-content-type-options': 'nosniff' } : {};
+  const ctype = xo ? 'application/octet-stream' : type;
   if (range) {
     const [a, b] = range.replace('bytes=', '').split('-');
     const s = +a, e = b ? +b : st.size - 1;
-    res.writeHead(206, { 'content-type': type, 'accept-ranges': 'bytes', 'content-range': `bytes ${s}-${e}/${st.size}`, 'content-length': e - s + 1 });
+    res.writeHead(206, { ...hdr, 'content-type': ctype, 'accept-ranges': 'bytes', 'content-range': `bytes ${s}-${e}/${st.size}`, 'content-length': e - s + 1 });
     createReadStream(f, { start: s, end: e }).pipe(res);
-  } else { res.writeHead(200, { 'content-type': type, 'accept-ranges': 'bytes', 'content-length': st.size }); createReadStream(f).pipe(res); }
+  } else { res.writeHead(200, { ...hdr, 'content-type': ctype, 'accept-ranges': 'bytes', 'content-length': st.size }); createReadStream(f).pipe(res); }
 }).listen(0);
 const port = server.address().port;
 
@@ -43,7 +47,7 @@ async function shot(page, name, note = '') {
   writeFileSync(`${out}/${name}.png`, buf);
   const l = await lum(buf);
   const gpu = await page.evaluate(() => window.__gpu && window.__gpu()).catch(() => null);
-  const cine = await page.evaluate(() => { const c = window.__cine && window.__cine(); return c && { on: c.on, cur: c.cur }; }).catch(() => null);
+  const cine = await page.evaluate(() => { const c = window.__cine && window.__cine(); return c && { on: c.on, cur: c.cur, broken: c.broken }; }).catch(() => null);
   const ok = l.mean > 25 && l.sd > 8;   // a real image: bright enough and with structure (not a flat black/grey sheet)
   if (!ok) failed = true;
   const line = `${ok ? 'OK  ' : 'FAIL'} ${name.padEnd(22)} mean ${String(l.mean).padStart(5)} sd ${String(l.sd).padStart(5)}  gpu ${JSON.stringify(gpu && { lost: gpu.lost, swaps: gpu.swaps, canvas: gpu.canvasVisible })} cine ${JSON.stringify(cine)} ${note}`;

@@ -35,6 +35,8 @@ export class Cinema {
     for (const k of ['landscape', 'portrait']) {
       const v = this.v[k];
       if (!v) { this.failed[k] = true; continue; }
+      // CORS-clean even when a host redirects the files to another origin (e.g. a CDN): otherwise WebGL may not sample them
+      v.crossOrigin = 'anonymous';
       v.muted = true; v.playsInline = true; v.loop = true;
       v.addEventListener('canplaythrough', () => { this.ready[k] = true; }, { once: false });
       v.addEventListener('loadeddata', () => { if (v.readyState >= 3) this.ready[k] = true; });
@@ -131,6 +133,20 @@ export class Cinema {
     try { if (want !== this.cur && Math.abs(v.currentTime - t) > 0.2) v.currentTime = t; } catch (e) { /* */ }
     playSafe(v);
     return true;
+  }
+  // safety net, run right after draw(): sample a few pixels of the frame just drawn. All black means the video can't
+  // reach WebGL on this device/host (cross-origin taint, a decoder that hands WebGL black frames, ...).
+  looksBlack() {
+    const gl = this.r.getContext(), w = gl.drawingBufferWidth, h = gl.drawingBufferHeight, px = this.px || (this.px = new Uint8Array(4));
+    const prev = gl.getParameter(gl.READ_FRAMEBUFFER_BINDING);
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, null);
+    let lit = 0;
+    for (const [fx, fy] of [[0.5, 0.5], [0.25, 0.3], [0.75, 0.3], [0.25, 0.7], [0.75, 0.7]]) {
+      gl.readPixels(Math.floor(w * fx), Math.floor(h * fy), 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
+      if (px[0] + px[1] + px[2] > 6) lit++;
+    }
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, prev);
+    return lit === 0;
   }
   time() {
     const v = this.cur && this.v[this.cur];

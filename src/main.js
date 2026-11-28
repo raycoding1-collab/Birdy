@@ -331,7 +331,7 @@ function loop(now) {
   if (wantCine && !cine.on && !cine.starting) {
     cine.starting = true;
     cinema.start(curTime, camera.aspect).then((ok) => {
-      cine.starting = false; cine.on = ok && cinemaWanted();
+      cine.starting = false; cine.on = ok && cinemaWanted(); cine.frames = 0;
       if (!cine.on) { cinema.stop(); if (!ok) cine.coolUntil = performance.now() + 15000; }   // refused: stay live, retry later
       updateStatus(true);
     });
@@ -345,10 +345,22 @@ function loop(now) {
   if (cine.on) {
     curTime = cinema.time(); anchor(now);
     cinema.draw(post.w, post.h);
-    if (ui) ui.setTime(curTime);
-    audio.sync(curTime, playing);
-    updateStatus();
-    return;
+    cine.frames++;
+    if ((cine.frames === 4 || now - (cine.checkedAt || 0) > 4000) && cine.frames >= 4) {
+      cine.checkedAt = now;
+      if (cinema.looksBlack()) {
+        // the loop can't be shown on this device/host: live rendering for the rest of the visit (this same frame)
+        const t = cinema.stop(); cine.on = false; cine.coolUntil = now + 1e9; cine.broken = true;
+        if (t !== null) { curTime = mod(t, LOOP); anchor(now); }
+        dirty = true; updateStatus(true);
+      }
+    }
+    if (cine.on) {
+      if (ui) ui.setTime(curTime);
+      audio.sync(curTime, playing);
+      updateStatus();
+      return;
+    }
   }
 
   // ---- live rendering
@@ -412,7 +424,7 @@ function hotSwapRenderer() {
 function showFallback(on) {
   document.body.classList.toggle('gpu-lost', on);
   canvas.style.visibility = on ? 'hidden' : '';
-  const native = cinema ? cinema.showNative(on ? window.innerWidth / Math.max(1, window.innerHeight) : null, curTime) : false;
+  const native = cinema && !cine.broken ? cinema.showNative(on ? window.innerWidth / Math.max(1, window.innerHeight) : null, curTime) : false;
   document.body.classList.toggle('native-ok', on && native);
 }
 
@@ -610,6 +622,6 @@ window.__debug = () => ({ world, camera, post, scene, renderer, view });
 window.__gpu = () => ({ ...gpu, isLost: renderer.getContext().isContextLost(), canvasVisible: canvas.style.visibility !== 'hidden' });
 window.__loseContext = () => renderer.forceContextLoss();
 window.__restoreContext = () => renderer.forceContextRestore();
-window.__cine = () => ({ cool: cine.coolUntil ? Math.round(cine.coolUntil - performance.now()) : null, on: cine.on, cur: cinema && cinema.cur, t: cinema && cinema.time(), ready: cinema && cinema.ready, failed: cinema && cinema.failed, mode, curTime });
+window.__cine = () => ({ broken: !!cine.broken, cool: cine.coolUntil ? Math.round(cine.coolUntil - performance.now()) : null, on: cine.on, cur: cinema && cinema.cur, t: cinema && cinema.time(), ready: cinema && cinema.ready, failed: cinema && cinema.failed, mode, curTime });
 
 start().catch((e) => { console.error(e); status('Error: ' + e.message); window.__error = String(e.stack || e); });
