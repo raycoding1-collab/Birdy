@@ -229,7 +229,7 @@ const cine = { on: false, starting: false };
 let mode = 'auto';
 try { mode = localStorage.getItem('pelican-mode') || 'auto'; } catch (e) { /* storage unavailable */ }
 if (location.hash === '#live' || location.hash === '#cinema') mode = location.hash.slice(1);
-const gov = { samples: [], weak: false, decided: false, skip: 24, fps: 0 };
+const gov = { samples: [], weak: false, decided: false, skip: 8, fps: 0, spent: 0 };
 
 function setPreset(name) {
   if (name !== view.preset && name !== 'orbit') beginTransition();
@@ -333,8 +333,9 @@ function loop(now) {
     if (!gov.decided) {
       if (gov.skip > 0) gov.skip--;
       else {
-        gov.samples.push(frameDt);
-        if (gov.samples.length >= 90) {
+        gov.samples.push(frameDt); gov.spent = (gov.spent || 0) + frameDt;
+        // decide after 90 frames, or after ~1.5 s of sampling (very slow devices hand over quickly)
+        if (gov.samples.length >= 90 || (gov.samples.length >= 10 && gov.spent >= 1500)) {
           const sorted = [...gov.samples].sort((x, y) => x - y);
           const median = sorted[sorted.length >> 1];
           gov.weak = median > 21; gov.decided = true;
