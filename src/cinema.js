@@ -56,11 +56,26 @@ export class Cinema {
     this.cam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
   }
   // begin buffering both variants in the background (cheap: progressive download, no decode until played)
+  // Streams `loop-*.mp4` when present; otherwise reassembles the byte-exact halves `loop-*.1.mp4` + `loop-*.2.mp4`
+  // (hosts with a per-file size cap) into one blob — the identical file.
   preload() {
     for (const k of ['landscape', 'portrait']) {
       const v = this.v[k]; if (!v || v.src) continue;
-      v.preload = 'auto'; v.src = this.src[k]; try { v.load(); } catch (e) { this.failed[k] = true; }
+      v.preload = 'auto';
+      v.addEventListener('error', () => this.loadParts(k), { once: true });
+      v.src = this.src[k]; try { v.load(); } catch (e) { this.loadParts(k); }
     }
+  }
+  async loadParts(k) {
+    this.parts = this.parts || {};
+    if (this.parts[k]) return; this.parts[k] = true;
+    const v = this.v[k], base = this.src[k].replace(/\.mp4$/, '');
+    try {
+      const blobs = await Promise.all([1, 2].map((i) => fetch(`${base}.${i}.mp4`).then((r) => { if (!r.ok) throw new Error('missing'); return r.blob(); })));
+      const url = URL.createObjectURL(new Blob(blobs, { type: 'video/mp4' }));
+      this.failed[k] = false; this.ready[k] = false;
+      v.src = url; v.load();
+    } catch (e) { this.failed[k] = true; this.ready[k] = false; }
   }
   orientationFor(aspect) { return aspect < 1 ? 'portrait' : 'landscape'; }
   available(aspect) { const k = this.orientationFor(aspect); return this.ready[k] && !this.failed[k]; }

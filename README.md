@@ -38,7 +38,7 @@ seeded PRNG.
 | File | What it is |
 | --- | --- |
 | `index.html` | The website: the finished, self-contained interactive player. Open it in any modern browser. |
-| `loop-landscape.mp4`, `loop-portrait.mp4` | Cinema-mode loops, used automatically on devices that can't render 60 fps live. They are grain-free 60 fps H.264 (19 Mbit/s, about 28 MB each); the page adds the grain. Without them the site runs live only. |
+| `loop-landscape.mp4`, `loop-portrait.mp4` | Cinema-mode loops, used automatically on devices that can't render 60 fps live. They are grain-free 60 fps H.264 (19 Mbit/s, about 28 MB each); the page adds the grain. Without them the site runs live only. Hosts with a per-file size cap can serve each loop as two byte-exact halves (`loop-landscape.1.mp4` + `loop-landscape.2.mp4`); the page reassembles them into the identical file. |
 | `pelican_bicycle_60fps_web.mp4` | The master render, re-encoded two-pass at 52 Mbit/s (78 MB) so it fits GitHub's 100 MB limit: 720 frames, 1920×1080, 60 fps, AAC soundscape, seamless 12 s loop. |
 | `pelican_bicycle_60fps.mp4` | The full master: libx264 `-preset slow -crf 15`, about 140 MB. It is not committed because it exceeds GitHub's file-size limit. Regenerate it with `node render_video.mjs`. |
 | `render_video.mjs` | Re-renders the master: headless Chromium → `window.renderAt(t)` → PNG frames → ffmpeg. Resumable. |
