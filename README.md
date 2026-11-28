@@ -1,13 +1,44 @@
 # A Pelican Riding a Bicycle
 
 A white pelican pedals a cherry-red step-through cruiser down a sunlit Mediterranean village street on a
-morning bread run. It's a real-time Three.js short in a **single self-contained `index.html`**: Three.js r187
-is bundled inline, and there are no external models, images, fonts or CDN calls. Every texture, mesh and
-sound is generated procedurally from a seeded PRNG.
+morning bread run. It's an interactive real-time Three.js short, packaged as an immersive website for desktop
+and mobile in a **single self-contained `index.html`**. Three.js r187 is bundled inline, and there are no
+external models, images, fonts or CDN calls. Every texture, mesh and sound is generated procedurally from a
+seeded PRNG.
+
+## The website
+
+* **One tap to step in.** The scene starts rendering behind a title card. The first tap or click enters
+  fullscreen with sound. Where a browser has no element fullscreen (iPhone Safari), the page fills the screen
+  edge to edge with all chrome hidden, and the fullscreen button can play the cinema loop in native video
+  fullscreen. Double-tap or `F` toggles fullscreen.
+* **Every screen shape is framed for it.** Phones held upright get their own portrait composition: the rider
+  fills the width, and the storefronts, shutters and window boxes fill the height. Ultra-wide monitors dolly
+  out so the pelican is never cropped. The layout respects notches and safe areas, and the control bar becomes
+  compact on phones.
+* **Smooth everywhere, quality never reduced.**
+  * The render resolution never drops below the master render's density (1920 px on the long side) or the
+    earlier 1.75× cap, up to native.
+  * Devices that hold 60 fps render everything live.
+  * When a device can't hold 60 fps, an automatic governor switches the Side Track shot to **cinema mode**:
+    the identical frames, pre-rendered offline (`loop-landscape.mp4` / `loop-portrait.mp4`, grain-free H.264)
+    and decoded in hardware.
+  * Cinema frames go through the same canvas and get the same film grain and dither as the live grade.
+  * Switching between live and cinema keeps the exact moment. You can force either mode in the info panel,
+    or with `#live` / `#cinema` in the URL.
+* **Engineered for frame pacing.** These changes leave every rendered pixel the same:
+  * A time-locked clock, smooth at 60, 90 or 120 Hz.
+  * An allocation-free per-frame update with no garbage-collection stutter.
+  * All shaders compiled up front (in parallel where supported).
+  * Rendering only when something changes while paused, and nothing while the tab is hidden.
+  * A screen wake lock while playing.
+  * Procedural textures built on a Web Worker pool, with the pavé texture split into bands, then cached in
+    IndexedDB so repeat visits start immediately.
 
 | File | What it is |
 | --- | --- |
-| `index.html` | The finished, self-contained player. Open it in any modern browser. |
+| `index.html` | The website: the finished, self-contained interactive player. Open it in any modern browser. |
+| `loop-landscape.mp4`, `loop-portrait.mp4` | Cinema-mode loops, used automatically on devices that can't render 60 fps live. They are grain-free 60 fps H.264 (19 Mbit/s, about 28 MB each); the page adds the grain. Without them the site runs live only. |
 | `pelican_bicycle_60fps_web.mp4` | The master render, re-encoded two-pass at 52 Mbit/s (78 MB) so it fits GitHub's 100 MB limit: 720 frames, 1920×1080, 60 fps, AAC soundscape, seamless 12 s loop. |
 | `pelican_bicycle_60fps.mp4` | The full master: libx264 `-preset slow -crf 15`, about 140 MB. It is not committed because it exceeds GitHub's file-size limit. Regenerate it with `node render_video.mjs`. |
 | `render_video.mjs` | Re-renders the master: headless Chromium → `window.renderAt(t)` → PNG frames → ffmpeg. Resumable. |
@@ -18,7 +49,10 @@ sound is generated procedurally from a seeded PRNG.
 ## Player controls
 
 * **Play / Pause** (Space). Pausing freezes time and unlocks **Free Orbit**: drag to orbit, scroll to zoom.
-* Camera presets: **Side Track** · **3/4 Hero** · **Close-Up** · **Free Orbit** (keys 1–4).
+* Camera presets: **Side Track** · **3/4 Hero** · **Close-Up** · **Free Orbit** (keys 1–4). Switching
+  presets glides the camera, easing position, focal length and focus.
+* Tap the scene to show or hide the controls. `I` opens the info panel, which holds the rendering mode and
+  the controls.
 * **Record Smooth 60fps Video** renders the 12 s loop frame by frame at a fixed 1/60 s virtual timestep:
   720 frames at 1920×1080. It encodes with WebCodecs (H.264, with VP9/AV1 as fallbacks) and Opus or AAC
   audio into an in-browser MP4 muxer, then downloads the file. The recorder never captures in real time, so no
@@ -35,6 +69,11 @@ npm install            # three + esbuild (playwright is picked up globally or fr
 npm run build          # -> index.html
 node render_video.mjs  # -> frames/ + pelican_bicycle_60fps.mp4 (2-subframe 180° shutter)
 node render_video.mjs --gpu --subframes 4   # faster on a machine with a GPU; more motion-blur samples
+
+# cinema loops (grain-free; the page adds the grain live)
+node render_video.mjs --clean-dir frames_clean_landscape --no-encode          # with the master: both copies per frame
+node render_video.mjs --aspect portrait --subframes 1 --no-grain --frames-dir frames_portrait --no-encode
+# then libx264 -preset slow, two-pass 19 Mbit/s, -an, keyint 60 -> loop-landscape.mp4 / loop-portrait.mp4
 ```
 
 The script verifies the output with ffprobe: exactly 60/1 fps and 720 frames. It also checks that the
@@ -49,15 +88,19 @@ frame pairs.
   angle `distance / R` rolls with no slip.
 * The cranks make 11 revolutions per loop, including a 2 s coast with level pedals (freewheel ticks in the
   audio). The chain has an integer link count, and the cog advances a whole number of teeth per loop.
-* Every secondary motion — sway, steering, head glances, blinks, feather flutter, basket jostle and camera
-  breathing — is a sum of integer harmonics of the 12 s period. Grain is seeded per frame modulo 720.
+* Every secondary motion is a sum of integer harmonics of the 12 s period. That covers sway, steering,
+  breathing, head glances, eye saccades, blinks, pouch jiggle, feather flutter, the breeze in the leaves and
+  awnings, basket jostle and camera breathing. The swallow flights and the bell ring happen inside the loop,
+  away from the wrap point. Grain is seeded per frame modulo 720.
   Rendering t = 0 and t = 12 gives images within 1 LSB of each other (79 dB PSNR).
 
 ## Source map
 
 * `pelican.js`: the bird. One continuous lofted surface runs from the tail through the torso and S-neck to
   the head, and it is rebuilt every frame from a torso transform and a stabilised head transform. Normals
-  wrap with no seams. The module also covers:
+  wrap with no seams. Its secondary motion includes breathing, eased head glances with overshoot, eye
+  saccades, a soft-body jiggle in the gular pouch, a greeting "smile" from the lower bill, and the tail
+  counter-balancing the body's roll. The module also covers:
   * layered sculpted feathers (secondaries, four covert rows, scapulars, a fanned tail, finger primaries
     wrapped around the grips, and wingtip flutter);
   * the translucent peach bill and gular pouch;
@@ -75,7 +118,17 @@ frame pairs.
   * ivy, geraniums, benches, a bistro set, flower buckets and produce crates;
   * a raised limestone curb, flagstones, and a displaced fan-pattern pavé road;
   * foreground wrought-iron lamps.
-* `textures.js`: procedural albedo, normal and roughness/height maps for every material.
+* `texcore.js` / `texworker.js` / `textures.js`: procedural albedo, normal and roughness/height maps.
+  * The generators are pure and run on a worker pool.
+  * The front end turns their output into three.js textures and caches them in IndexedDB.
+  * `noise.js` holds the shared hash and noise functions.
+* `birds.js`: barn swallows that dart across the street, with flap-and-glide wings.
+* `cinema.js`: plays the pre-rendered loops through the canvas.
+  * Cover-fit, so the picture always fills the screen.
+  * Frame-accurate time from `requestVideoFrameCallback`.
+  * The same grain and dither as the live grade.
+* `ui.js`: the intro card, the auto-hiding glass control bar (desktop and touch), the info panel and the
+  recording overlay.
 * `materials.js`: shader patches.
   * Two-cascade sun shadows: a tight 2048² map that tracks the pelican, plus a wide 2048² street map, both
     with 10- and 8-tap Vogel PCF.
@@ -87,6 +140,6 @@ frame pairs.
   * HDR bloom pyramid and sub-frame accumulation.
   * ACES filmic tone mapping, a warm split-tone grade, vignette and deterministic film grain.
 * `env.js`: the procedural sky dome, PMREM image-based lighting, and the sun and hemisphere lights.
-* `audio.js`: cobble rumble, freewheel ticks, birdsong and breeze, synthesised sample by sample into a
-  seamless 12 s stereo loop.
+* `audio.js`: cobble rumble, freewheel ticks, birdsong, breeze and the two bell dings, synthesised sample by
+  sample into a seamless 12 s stereo loop.
 * `recorder.js`: the frame-locked WebCodecs recorder and the ISO-BMFF (MP4) muxer.
