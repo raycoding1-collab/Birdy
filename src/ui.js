@@ -78,10 +78,9 @@ export function createUI(h) {
   window.addEventListener('keydown', () => h.onInteract(), { passive: true });
   window.addEventListener('wheel', () => show(), { passive: true });
   // touch: a tap (no drag) on the scene toggles the controls; a double tap toggles fullscreen
-  const canvas = document.getElementById('c');
   let down = null, lastTap = 0;
-  canvas.addEventListener('pointerdown', (e) => { down = { x: e.clientX, y: e.clientY, t: performance.now() }; h.onInteract(); }, { passive: true });
-  canvas.addEventListener('pointerup', (e) => {
+  const onDown = (e) => { down = { x: e.clientX, y: e.clientY, t: performance.now() }; h.onInteract(); };
+  const onUp = (e) => {
     if (!down) return;
     const moved = Math.hypot(e.clientX - down.x, e.clientY - down.y) > 10, quick = performance.now() - down.t < 300;
     down = null;
@@ -90,8 +89,14 @@ export function createUI(h) {
     if (now - lastTap < 320) { lastTap = 0; h.onFullscreen(); return; }
     lastTap = now;
     setTimeout(() => { if (lastTap === now) { if (uiHidden) show(); else if (e.pointerType !== 'mouse') hide(); } }, 330);
-  }, { passive: true });
-  canvas.addEventListener('dblclick', (e) => e.preventDefault());
+  };
+  const noDbl = (e) => e.preventDefault();
+  const bindCanvas = (cv) => {
+    cv.addEventListener('pointerdown', onDown, { passive: true });
+    cv.addEventListener('pointerup', onUp, { passive: true });
+    cv.addEventListener('dblclick', noDbl);
+  };
+  bindCanvas(document.getElementById('c'));
   $('play').onclick = () => h.onPlay();
   $('mute').onclick = () => h.onMute();
   $('rec').onclick = () => h.onRecord();
@@ -115,7 +120,7 @@ export function createUI(h) {
   });
   let toastTimer = null;
   return {
-    show, hide,
+    show, hide, bindCanvas,
     setPlaying(p) { $('play').innerHTML = p ? ICON.pause : ICON.play; $('play').setAttribute('aria-label', p ? 'Pause' : 'Play'); $('hint').classList.toggle('on', !p); },
     setPreset(n) { seg.querySelectorAll('button').forEach((b) => { const on = b.dataset.p === n; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); }); },
     setMuted(m) { muted = m; $('mute').innerHTML = m ? ICON.mute : ICON.sound; $('mute').setAttribute('aria-label', m ? 'Unmute' : 'Mute'); },

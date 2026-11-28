@@ -21,21 +21,29 @@ const CAPTURE = params.has('capture');
 const FPS = 60;
 reseed(20251127);
 
-const canvas = document.getElementById('c');
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, alpha: false, powerPreference: 'high-performance', preserveDrawingBuffer: true, stencil: false });
-renderer.shadowMap.enabled = true;
-renderer.shadowMap.type = THREE.PCFShadowMap;
-renderer.shadowMap.autoUpdate = true;
-renderer.toneMapping = THREE.NoToneMapping;
-renderer.outputColorSpace = THREE.SRGBColorSpace;
-renderer.autoClear = false;
-renderer.setClearColor(0x000000, 1);
+// The canvas only ever receives full-screen post passes (the 3D scene renders into off-screen targets), so it needs
+// no depth/stencil buffer; the drawing buffer is preserved only for offline capture. Less GPU memory = far fewer
+// context losses on phones, with every rendered pixel unchanged.
+let canvas = document.getElementById('c');
+function createRenderer(cv) {
+  const r = new THREE.WebGLRenderer({ canvas: cv, antialias: false, alpha: false, depth: false, stencil: false, powerPreference: 'high-performance', preserveDrawingBuffer: CAPTURE });
+  r.shadowMap.enabled = true;
+  r.shadowMap.type = THREE.PCFShadowMap;
+  r.shadowMap.autoUpdate = true;
+  r.toneMapping = THREE.NoToneMapping;
+  r.outputColorSpace = THREE.SRGBColorSpace;
+  r.autoClear = false;
+  r.setClearColor(0x000000, 1);
+  return r;
+}
+let renderer = createRenderer(canvas);
+const gpu = { lost: false, lostAt: 0, swaps: 0 }; // WebGL context state (see 'GPU context loss' below)
 
 const scene = new THREE.Scene();
 scene.fog = new THREE.Fog(new THREE.Color(0.86, 0.80, 0.72), 45, 260);
 const camera = new THREE.PerspectiveCamera(20, 16 / 9, 0.12, 700);
 camera.filmGauge = 36;
-const post = new Post(renderer, { msaa: params.has('msaa') ? +params.get('msaa') : 4 });
+const post = new Post(renderer, { msaa: params.has('msaa') ? +params.get('msaa') : 4, accumFloat: CAPTURE });
 
 const status = (msg, p = null) => {
   const el = document.getElementById('loading-msg'); if (el) el.textContent = msg;
@@ -213,9 +221,13 @@ function targetDPR() {
   return Math.min(native, Math.max(1.75, 1920 / Math.max(1, long)));
 }
 function autoResize() {
-  if (recording) return;
+  if (recording || gpu.lost) return;
   resize(window.innerWidth, window.innerHeight, targetDPR());
 }
+// Fullscreen and rotation fire a burst of resize events; reallocating ~200 MB of render targets on each one is what
+// pushes phones into losing the GPU context. Wait for the viewport to settle (the old frame stretches meanwhile).
+let resizeTimer = 0;
+function scheduleResize() { clearTimeout(resizeTimer); resizeTimer = setTimeout(() => { autoResize(); dirty = true; if (gpu.lost) showFallback(true); }, 220); }
 
 // ------------------------------------------------------------------------------------------------
 let playing = !CAPTURE, recording = false, ui = null, dirty = true;
@@ -271,6 +283,7 @@ function setMode(m) {
 const cinemaAvailableSomewhere = () => cinema && !(cinema.failed.landscape && cinema.failed.portrait);
 function cinemaWanted() {
   if (!cinema || !playing || recording || view.custom || view.preset !== 'side' || trans.active) return false;
+  if (cine.coolUntil && performance.now() < cine.coolUntil) return false;
   if (mode === 'live') return false;
   if (mode === 'cinema') return true;
   return gov.weak;
@@ -298,7 +311,14 @@ function loop(now) {
   requestAnimationFrame(loop);
   if (!world || recording || CAPTURE) return;
   if (document.hidden) { wasHidden = true; return; }
-  if (wasHidden) { wasHidden = false; anchor(now); dirty = true; }
+  if (wasHidden) { wasHidden = false; anchor(now); dirty = true; if (gpu.lost) gpu.lostAt = now; }
+  if (!gpu.lost && renderer.getContext().isContextLost()) { gpu.lost = true; gpu.lostAt = now; showFallback(true); }
+  if (gpu.lost) {
+    if (playing) curTime = mod(anchorT + (now - anchorNow) / 1000, LOOP);
+    if (now - (gpu.shownAt || 0) > 500) { gpu.shownAt = now; showFallback(true); }   // pick up a loop that finished loading / a rotation
+    if (now - gpu.lostAt > 2500 && gpu.swaps < 4) hotSwapRenderer();
+    return;
+  }
   const frameDt = lastFrameNow ? now - lastFrameNow : 16.7; lastFrameNow = now;
 
   // ---- cinema (exact pre-rendered frames) when wanted and available
@@ -310,7 +330,17 @@ function loop(now) {
   }
   if (wantCine && !cine.on && !cine.starting) {
     cine.starting = true;
-    cinema.start(curTime, camera.aspect).then((ok) => { cine.starting = false; cine.on = ok && cinemaWanted(); if (!cine.on) cinema.stop(); updateStatus(true); });
+    cinema.start(curTime, camera.aspect).then((ok) => {
+      cine.starting = false; cine.on = ok && cinemaWanted();
+      if (!cine.on) { cinema.stop(); if (!ok) cine.coolUntil = performance.now() + 15000; }   // refused: stay live, retry later
+      updateStatus(true);
+    });
+  }
+  if (cine.on && cinema.stalled(now)) {
+    // a paused / starved video must never freeze or blank the screen: hand back to live rendering for a while
+    const t = cinema.stop(); cine.on = false; cine.coolUntil = now + 15000;
+    if (t !== null) { curTime = mod(t, LOOP); anchor(now); }
+    dirty = true;
   }
   if (cine.on) {
     curTime = cinema.time(); anchor(now);
@@ -350,6 +380,42 @@ function loop(now) {
   updateStatus();
 }
 
+// ---- GPU context loss (phones under memory pressure, often right after fullscreen/rotation): never stay black.
+// 1) the browser restores the context -> three.js rebuilds programs/buffers/textures lazily; we regenerate the IBL;
+// 2) no restore within 2.5 s -> swap in a fresh canvas + renderer (all scene objects are renderer-agnostic);
+// meanwhile the pre-rendered cinema loop (a real <video> behind the canvas) is shown instead of black.
+function attachContextHandlers(cv) {
+  cv.addEventListener('webglcontextlost', (e) => { e.preventDefault(); if (cv !== canvas) return; gpu.lost = true; gpu.lostAt = performance.now(); showFallback(true); }, false);
+  cv.addEventListener('webglcontextrestored', () => { if (cv !== canvas) return; onGpuRestored(); }, false);
+}
+function onGpuRestored() {
+  gpu.lost = false;
+  try { const old = scene.environment; scene.environment = makeEnvironment(renderer); if (old && old.dispose) old.dispose(); } catch (e) { /* retried on next loss */ }
+  post.w = post.h = 0; autoResize(); dirty = true; showFallback(false);
+}
+function hotSwapRenderer() {
+  gpu.swaps++;
+  const old = canvas;
+  const cv = document.createElement('canvas');
+  cv.id = 'c'; cv.tabIndex = 0; cv.setAttribute('aria-label', old.getAttribute('aria-label') || '');
+  try { renderer.dispose(); } catch (e) { /* */ }
+  old.replaceWith(cv); canvas = cv;
+  renderer = createRenderer(cv);
+  attachContextHandlers(cv);
+  post.r = renderer; if (cinema) cinema.r = renderer;
+  const tgt = controls ? controls.target.clone() : null, en = controls ? controls.enabled : false;
+  if (controls) controls.dispose();
+  makeControls(); if (tgt) controls.target.copy(tgt); controls.enabled = en;
+  if (ui) ui.bindCanvas(cv);
+  onGpuRestored();
+}
+function showFallback(on) {
+  document.body.classList.toggle('gpu-lost', on);
+  canvas.style.visibility = on ? 'hidden' : '';
+  const native = cinema ? cinema.showNative(on ? window.innerWidth / Math.max(1, window.innerHeight) : null, curTime) : false;
+  document.body.classList.toggle('native-ok', on && native);
+}
+
 // ---- fullscreen, everywhere: Fullscreen API (desktop, Android, iPad) -> native video fullscreen (iPhone) -> immersive view
 const fsEl = () => document.fullscreenElement || document.webkitFullscreenElement;
 async function enterFullscreen() {
@@ -369,7 +435,7 @@ async function toggleFullscreen() {
     if (ui) { ui.hide(); ui.toast(document.body.classList.contains('immersive') ? 'Immersive view — tap the scene for controls' : 'Controls restored'); }
   }
 }
-['fullscreenchange', 'webkitfullscreenchange'].forEach((ev) => document.addEventListener(ev, () => { if (ui) ui.setFullscreen(!!fsEl()); setTimeout(autoResize, 60); }));
+['fullscreenchange', 'webkitfullscreenchange'].forEach((ev) => document.addEventListener(ev, () => { if (ui) ui.setFullscreen(!!fsEl()); scheduleResize(); dirty = true; }));
 
 // keep the screen awake while the film plays
 let wake = null;
@@ -401,20 +467,25 @@ function enter() {
   } else document.getElementById('loading-msg').textContent = 'Almost there…';
 }
 
-async function start() {
-  document.body.classList.add('intro');
-  const intro = document.getElementById('intro');
-  if (intro && !CAPTURE) intro.addEventListener('click', enter);
-  await build();
+function makeControls() {
   controls = new OrbitControls(camera, canvas);
   controls.enableDamping = true; controls.dampingFactor = 0.07; controls.enabled = false;
   controls.minDistance = 1.2; controls.maxDistance = 40; controls.maxPolarAngle = Math.PI * 0.495;
   controls.target.set(0, 1.05, 0);
   controls.addEventListener('start', () => { if (view.preset === 'orbit') view.userOrbit = true; });
   controls.addEventListener('change', () => { dirty = true; });
+}
+async function start() {
+  document.body.classList.add('intro');
+  const intro = document.getElementById('intro');
+  if (intro && !CAPTURE) intro.addEventListener('click', enter);
+  await build();
+  makeControls();
   autoResize();
-  window.addEventListener('resize', autoResize);
-  if (window.visualViewport) window.visualViewport.addEventListener('resize', autoResize);
+  window.addEventListener('resize', scheduleResize);
+  window.addEventListener('orientationchange', scheduleResize);
+  if (window.visualViewport) window.visualViewport.addEventListener('resize', scheduleResize);
+  attachContextHandlers(canvas);
   // pre-compile every shader in parallel (KHR_parallel_shader_compile) so nothing hitches later
   status('Compiling shaders…', 0.94);
   try { updateWorld(0); applyCamera(0); await renderer.compileAsync(scene, camera); } catch (e) { /* fall back to compile-on-render */ }
@@ -536,6 +607,9 @@ window.__profile = (t = 1.25) => {
   return res;
 };
 window.__debug = () => ({ world, camera, post, scene, renderer, view });
-window.__cine = () => ({ on: cine.on, cur: cinema && cinema.cur, t: cinema && cinema.time(), ready: cinema && cinema.ready, failed: cinema && cinema.failed, mode, curTime });
+window.__gpu = () => ({ ...gpu, isLost: renderer.getContext().isContextLost(), canvasVisible: canvas.style.visibility !== 'hidden' });
+window.__loseContext = () => renderer.forceContextLoss();
+window.__restoreContext = () => renderer.forceContextRestore();
+window.__cine = () => ({ cool: cine.coolUntil ? Math.round(cine.coolUntil - performance.now()) : null, on: cine.on, cur: cinema && cinema.cur, t: cinema && cinema.time(), ready: cinema && cinema.ready, failed: cinema && cinema.failed, mode, curTime });
 
 start().catch((e) => { console.error(e); status('Error: ' + e.message); window.__error = String(e.stack || e); });

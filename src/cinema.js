@@ -20,6 +20,9 @@ void main() {
 	outColor = vec4( c, 1.0 );
 }`;
 
+// play() that never throws or leaves an unhandled rejection (autoplay policy, power saver, decoder reclaimed)
+function playSafe(v) { try { const p = v.play(); return p && p.then ? p.then(() => true, () => false) : Promise.resolve(!v.paused); } catch (e) { return Promise.resolve(false); } }
+
 export class Cinema {
   constructor(renderer, { landscape = 'loop-landscape.mp4', portrait = 'loop-portrait.mp4', grain = 0.035 } = {}) {
     this.r = renderer;
@@ -40,7 +43,7 @@ export class Cinema {
       t.colorSpace = THREE.NoColorSpace; t.minFilter = THREE.LinearFilter; t.magFilter = THREE.LinearFilter; t.generateMipmaps = false;
       this.tex[k] = t;
       // frame-accurate clock from the compositor when available
-      const tick = (now, meta) => { if (this.cur === k) { this.mediaTime = meta.mediaTime; } v.requestVideoFrameCallback(tick); };
+      const tick = (now, meta) => { if (this.cur === k) { if (meta.mediaTime !== this.mediaTime) this.lastProgress = performance.now(); this.mediaTime = meta.mediaTime; this.presented = true; } v.requestVideoFrameCallback(tick); };
       if ('requestVideoFrameCallback' in v) v.requestVideoFrameCallback(tick);
     }
     this.mat = new THREE.RawShaderMaterial({
@@ -84,12 +87,19 @@ export class Cinema {
     const k = this.orientationFor(aspect);
     if (this.cur && this.cur !== k) this.stop();
     const v = this.v[k];
-    this.cur = k; this.active = false;
+    this.cur = k; this.active = false; this.presented = false;
     try {
       if (Math.abs(v.currentTime - t) > 0.05) { v.currentTime = t; await new Promise((r) => { const on = () => { v.removeEventListener('seeked', on); r(); }; v.addEventListener('seeked', on); setTimeout(r, 1500); }); }
-      await v.play();
-      this.mediaTime = v.currentTime;
-      this.active = this.cur === k;
+      if (!(await playSafe(v))) throw new Error('play refused');
+      this.mediaTime = v.currentTime; this.lastProgress = performance.now(); this.lastCT = v.currentTime;
+      // only take over once a real frame has been presented (never draw an empty video texture)
+      await new Promise((res) => {
+        let done = false; const fin = () => { if (!done) { done = true; res(); } };
+        if ('requestVideoFrameCallback' in v) v.requestVideoFrameCallback(() => { this.presented = true; fin(); }); else v.addEventListener('timeupdate', () => { this.presented = true; fin(); }, { once: true });
+        setTimeout(fin, 1500);
+      });
+      this.active = this.cur === k && this.presented && !v.paused && v.readyState >= 2;
+      if (!this.active && this.cur === k) { try { v.pause(); } catch (e) { /* */ } this.cur = null; }
     } catch (e) { this.cur = null; this.active = false; }
     return this.active;
   }
@@ -97,6 +107,30 @@ export class Cinema {
     const k = this.cur; this.cur = null; this.active = false;
     if (k) { const v = this.v[k]; try { v.pause(); } catch (e) { /* */ } return v.currentTime; }
     return null;
+  }
+  // true when the playing video has stopped delivering frames (paused by the browser, starved, decoder hiccup)
+  stalled(now) {
+    const v = this.cur && this.v[this.cur];
+    if (!v) return true;
+    if (v.currentTime !== this.lastCT) { this.lastCT = v.currentTime; this.lastProgress = now; }
+    if (v.paused && !v.ended) playSafe(v);
+    return v.ended || now - (this.lastProgress || now) > 900;
+  }
+  // GPU context lost: show the playing <video> itself (it sits behind the canvas) instead of a black screen
+  // (aspect === null: back to WebGL — hide it again and pause it unless cinema mode is using it). Returns true when shown.
+  showNative(aspect, t) {
+    const want = aspect === null ? null : this.orientationFor(aspect);
+    for (const k of ['landscape', 'portrait']) {
+      const v = this.v[k]; if (!v) continue;
+      if (k !== want) { v.classList.remove('show'); if (k !== this.cur && !v.paused) { try { v.pause(); } catch (e) { /* */ } } }
+    }
+    if (want === null) return false;
+    const v = this.v[want];
+    if (!v || this.failed[want] || v.readyState < 2) return false;
+    v.classList.add('show');
+    try { if (want !== this.cur && Math.abs(v.currentTime - t) > 0.2) v.currentTime = t; } catch (e) { /* */ }
+    playSafe(v);
+    return true;
   }
   time() {
     const v = this.cur && this.v[this.cur];
@@ -117,6 +151,6 @@ export class Cinema {
   nativeFullscreen(aspect) {
     const v = this.v[this.orientationFor(aspect)];
     if (!v || !v.webkitEnterFullscreen) return false;
-    try { if (v.paused) v.play(); v.webkitEnterFullscreen(); return true; } catch (e) { return false; }
+    try { if (v.paused) playSafe(v); v.webkitEnterFullscreen(); return true; } catch (e) { return false; }
   }
 }

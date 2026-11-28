@@ -24,8 +24,13 @@
   html, body { margin: 0; width: 100%; height: 100%; background: #0d0c0b; overflow: hidden; overscroll-behavior: none;
     font-family: ui-sans-serif, -apple-system, "SF Pro Text", "Segoe UI", system-ui, Roboto, "Helvetica Neue", Arial, sans-serif; -webkit-font-smoothing: antialiased; color: var(--ink); }
   body { position: fixed; inset: 0; height: 100dvh; touch-action: none; -webkit-user-select: none; user-select: none; }
-  #c { position: fixed; inset: 0; width: 100vw; height: 100vh; height: 100dvh; display: block; touch-action: none; outline: none; }
-  video.src { position: fixed; width: 2px; height: 2px; left: -10px; top: -10px; opacity: 0; pointer-events: none; }
+  #c { position: fixed; inset: 0; width: 100vw; height: 100vh; height: 100dvh; display: block; touch-action: none; outline: none; z-index: 0; background: #0d0c0b; }
+  /* cinema loops live on-screen behind the canvas (browsers may pause off-screen muted video); one is revealed if the GPU context is ever lost */
+  video.src { position: fixed; inset: 0; width: 100vw; height: 100vh; height: 100dvh; object-fit: cover; z-index: -2; pointer-events: none; background: #0d0c0b; }
+  video.src.show { z-index: -1; }
+  body.gpu-lost::after { content: "Restoring the picture…"; position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); padding: 9px 16px; border-radius: 999px; z-index: 1;
+    background: rgba(12,11,10,0.5); border: 1px solid var(--line); color: var(--mute); font-size: 13px; backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); pointer-events: none; }
+  body.gpu-lost.native-ok::after { display: none; }
   #ui { position: fixed; inset: 0; pointer-events: none; }
   #ui > * { pointer-events: auto; }
   #ui > .hint, #ui > .toast, #ui > .recov { pointer-events: none; }

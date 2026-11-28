@@ -28,8 +28,8 @@ float cocPx( float D ) {
 }`;
 
 export class Post {
-  constructor(renderer, { msaa = 4 } = {}) {
-    this.r = renderer; this.msaa = msaa;
+  constructor(renderer, { msaa = 4, accumFloat = false } = {}) {
+    this.r = renderer; this.msaa = msaa; this.accumFloat = accumFloat;
     this.quad = new THREE.Mesh(new THREE.BufferGeometry(), null);
     this.quad.geometry.setAttribute('position', new THREE.Float32BufferAttribute([-1, -1, 0, 3, -1, 0, -1, 3, 0], 3));
     this.quad.frustumCulled = false;
@@ -238,7 +238,8 @@ void main() {
     this.rtTile = new THREE.WebGLRenderTarget(tw, th, { ...this.hf, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter });
     this.rtTile2 = new THREE.WebGLRenderTarget(tw, th, { ...this.hf, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter });
     this.rtComp = new THREE.WebGLRenderTarget(w, h, this.hf);
-    this.rtAccum = new THREE.WebGLRenderTarget(w, h, { ...this.hf, type: THREE.FloatType });
+    // 32-bit accumulation only for multi-subframe offline capture; one live frame is exact in half float
+    this.rtAccum = new THREE.WebGLRenderTarget(w, h, { ...this.hf, type: this.accumFloat ? THREE.FloatType : THREE.HalfFloatType });
     this.bloomDown = []; this.bloomUp = [];
     let bw = hw, bh = hh;
     for (let i = 0; i < 6; i++) {
